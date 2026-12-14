@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>HIVEWARD — hex tactics: bees vs wasps</title>
+<title>HIVEWARD — bees vs wasps: out-forecast the sting</title>
 <style>
-  html,body{margin:0;padding:0;background:#1a0f04;height:100%;overflow:hidden}
-  #wrap{display:flex;align-items:center;justify-content:center;height:100vh;background:radial-gradient(ellipse at 50% 40%,#3a2208 0%,#1a0f04 70%)}
+  html,body{margin:0;padding:0;background:#07231f;height:100%;overflow:hidden}
+  #wrap{display:flex;align-items:center;justify-content:center;height:100vh;background:radial-gradient(ellipse at 50% 40%,#14524a 0%,#07231f 70%)}
   canvas{display:block;box-shadow:0 0 60px rgba(0,0,0,.8);cursor:pointer}
 </style>
 </head>
@@ -409,21 +409,21 @@ function hexPath(cx,cy,rx,ry){
 }
 function drawBackground(){
   const g=ctx.createLinearGradient(0,0,0,720);
-  g.addColorStop(0,'#2e1a06');g.addColorStop(.55,'#40260a');g.addColorStop(1,'#241304');
+  g.addColorStop(0,'#0b3d36');g.addColorStop(.5,'#6b3a08');g.addColorStop(1,'#2a1403');
   ctx.fillStyle=g;ctx.fillRect(0,0,1280,720);
   // faint honeycomb wallpaper
-  ctx.strokeStyle='rgba(255,180,60,.07)';ctx.lineWidth=2;
+  ctx.strokeStyle='rgba(64,224,208,.13)';ctx.lineWidth=2;
   for(let row=0;row<10;row++)for(let col=0;col<18;col++){
     const x=col*76+(row%2?38:0),y=row*66;
     hexPath(x,y,44,38);ctx.stroke();
   }
 }
 function drawTopBar(){
-  panel(8,6,1264,54,'rgba(46,26,6,.95)','#c98a2d');
-  textShadow('HIVEWARD',20,26,26,'#ffd23e','left',true);
-  text('hex tactics: bees vs wasps',20,48,11,'#e8c98a');
+  panel(8,6,1264,54,'rgba(4,43,40,.97)','#ffd23e');
+  textShadow('HIVEWARD',18,25,30,'#ffe14d','left',true);
+  text('BEES vs WASPS · out-forecast the sting',20,48,11.5,'#7ef0dd','left',true);
   const c=contentCounts();
-  panel(300,12,330,42,'#1d1003','#8a5a1d');
+  panel(300,12,330,42,'#3a1c05','#ff7eb6');
   text(c.classes+' CLASSES · '+c.skills+' SKILLS · '+c.missions+' MISSIONS',465,25,14,'#ffe9b0','center',true);
   text(c.wasps+' WASP TYPES · '+c.bosses+' BOSSES',465,44,12,'#e8c98a','center',true);
   const m=MISSIONS[S.mission];
@@ -461,8 +461,8 @@ function drawTurnOrder(){
   });
 }
 const TERRAIN_STYLE={
-  comb:['#8a5a1d','#a06a24'],flower:['#5d7a2e','#6f9138'],honey:['#c47b12','#e09a1f'],
-  wall:['#d9c49a','#c9b183'],gate:['#2e6b6b','#3a8585'],hive:['#b57e1e','#cf9429'],
+  comb:['#e09a1f','#f2b63c'],flower:['#2e9e6b','#37b878'],honey:['#ff8a1e','#ffa63e'],
+  wall:['#f2e2b8','#e6d3a8'],gate:['#0e8a8a','#14b8b0'],hive:['#f7b731','#ffd23e'],
 };
 function drawHexTile(col,row){
   const p=hexCenter(col,row),t=S.terrain[row*COLS+col];
@@ -472,7 +472,7 @@ function drawHexTile(col,row){
   ctx.strokeStyle='rgba(40,20,0,.65)';ctx.lineWidth=2;ctx.stroke();
   // inner comb shading
   hexPath(p.x,p.y,HEX_RX-13,HEX_RY-10);
-  ctx.strokeStyle='rgba(255,220,150,.16)';ctx.lineWidth=2;ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,230,.35)';ctx.lineWidth=2;ctx.stroke();
   text('ABCDEFGHJKL'[col]+(row+1),p.x-HEX_RX+13,p.y-HEX_RY+11,9,'rgba(255,240,200,.75)','left',true);
   if(t==='flower'){
     for(let i=0;i<5;i++){const a=i/5*Math.PI*2;
@@ -513,8 +513,8 @@ function drawRangeOverlays(){
     for(const[k,cost]of reach){
       const[c,r]=k.split(',').map(Number),p=hexCenter(c,r);
       hexPath(p.x,p.y,HEX_RX-3,HEX_RY-3);
-      ctx.fillStyle='rgba(64,156,255,.30)';ctx.fill();
-      ctx.strokeStyle='rgba(160,210,255,.9)';ctx.lineWidth=2;ctx.stroke();
+      ctx.fillStyle='rgba(20,220,210,.38)';ctx.fill();
+      ctx.strokeStyle='rgba(180,255,248,.95)';ctx.lineWidth=2;ctx.stroke();
       text(String(cost),p.x+HEX_RX-16,p.y+HEX_RY-12,12,'#eaf6ff','center',true);
     }
   }
@@ -523,7 +523,7 @@ function drawRangeOverlays(){
       const target=unitAt(c,r);if(!target||target.side!=='wasp')continue;
       const p=hexCenter(c,r);
       hexPath(p.x,p.y,HEX_RX-3,HEX_RY-3);
-      ctx.fillStyle='rgba(255,60,50,.38)';ctx.fill();
+      ctx.fillStyle='rgba(255,45,120,.42)';ctx.fill();
       ctx.strokeStyle='#ff5040';ctx.lineWidth=3;ctx.stroke();
     }
   }
@@ -629,20 +629,20 @@ function drawUnit(u){
   // shadow
   ctx.beginPath();ctx.ellipse(p.x,p.y+24,u.boss?40:30,8,0,0,Math.PI*2);
   ctx.fillStyle='rgba(0,0,0,.4)';ctx.fill();
-  if(u.side==='bee')drawBeeShape(p.x,p.y-2,u.queen?1.15:1,u.glyph,u.queen);
-  else drawWaspShape(p.x,p.y-2,u.boss?1.45:1,u.boss?BOSSES[u.kind-100][8]:WASP_TYPES[u.kind][8],u.boss);
+  if(u.side==='bee')drawBeeShape(p.x,p.y-4,u.queen?1.45:1.28,u.glyph,u.queen);
+  else drawWaspShape(p.x,p.y-4,u.boss?1.85:1.28,u.boss?BOSSES[u.kind-100][8]:WASP_TYPES[u.kind][8],u.boss);
   if(u.acted&&u.side==='bee'){ctx.beginPath();ctx.arc(p.x,p.y,30,0,Math.PI*2);
     ctx.fillStyle='rgba(20,10,0,.35)';ctx.fill()}
   // name label
   const short=u.boss?u.name.split(',')[0]:(u.queen?'QUEEN':(u.name.indexOf('Handmaiden')>=0?'HANDMAIDEN':u.name.split(' ')[0].toUpperCase()));
-  textShadow(short,p.x,p.y-(u.boss?52:40),u.boss?13:11,u.side==='bee'?'#ffe9b0':'#ffb3ab','center',true);
+  textShadow(short,p.x,p.y-(u.boss?68:50),u.boss?16:13,u.side==='bee'?'#ffe9b0':'#ffb3ab','center',true);
   if(u.boss&&u.phase2){
-    rr(p.x-38,p.y-78,76,17,6);ctx.fillStyle='#c4002e';ctx.fill();
+    rr(p.x-52,p.y-96,104,24,7);ctx.fillStyle='#c4002e';ctx.fill();
     ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke();
-    text('PHASE 2',p.x,p.y-69,11,'#ffffff','center',true);
+    text('PHASE 2!',p.x,p.y-84,15,'#ffffff','center',true);
   }
   // hp bar with numbers
-  const bw=u.boss?76:58,bx=p.x-bw/2,by=p.y+26;
+  const bw=u.boss?92:68,bx=p.x-bw/2,by=p.y+30;
   rr(bx,by,bw,13,4);ctx.fillStyle='rgba(0,0,0,.72)';ctx.fill();
   const frac=clamp(u.hp/u.maxhp,0,1);
   if(frac>0){rr(bx+1.5,by+1.5,(bw-3)*frac,10,3);
@@ -664,12 +664,15 @@ function drawUnit(u){
   });
 }
 function drawBoard(){
-  panel(8,98,884,614,'rgba(29,16,3,.55)','#8a5a1d');
+  panel(8,98,884,614,'rgba(4,43,40,.35)','#ffd23e');
   for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++)drawHexTile(c,r);
   drawRangeOverlays();
   const sorted=S.units.filter(u=>u.hp>0).sort((a,b)=>a.row-b.row||a.col-b.col);
   for(const u of sorted)drawUnit(u);
-  for(const f of S.floats)textShadow(f.text,f.x,f.y,17,f.color,'center',true);
+  for(const f of S.floats){const big=/LETHAL|PHASE|QUEEN/.test(f.text);
+    if(big){rr(f.x-150,f.y-30,300,52,12);ctx.fillStyle='rgba(196,0,46,.92)';ctx.fill();
+      ctx.strokeStyle='#ffffff';ctx.lineWidth=3;ctx.stroke()}
+    textShadow(f.text,f.x,f.y,big?34:19,big?'#ffffff':f.color,'center',true)}
   if(S.over){
     ctx.fillStyle='rgba(10,5,0,.72)';ctx.fillRect(8,98,884,614);
     panel(230,290,440,190,S.over.win?'#2e4d10':'#4d1010',S.over.win?'#b6ff5e':'#ff6b5e');
@@ -693,7 +696,7 @@ function statBar(x,y,label,value,max,color){
 }
 function drawSidePanel(){
   const x=900,w=372;
-  panel(x,64,w,648,'rgba(38,21,5,.97)','#c98a2d');
+  panel(x,64,w,648,'rgba(4,43,40,.97)','#ffd23e');
   const m=MISSIONS[S.mission];
   text(objectiveText(),x+14,84,13,'#ffe14d','left',true);
   text(m.blurb,x+14,104,11.5,'#e8c98a');
@@ -726,7 +729,7 @@ function drawSidePanel(){
   text('STING EQUATION',x+22,336,11,'#ffd23e','left',true);
   if(u&&u.side==='bee'&&S.preview&&S.preview.hp>0){
     const eq=stingEquation(u,S.preview,0,false);
-    textShadow(eq.hit+'% x '+eq.raw+' - '+eq.def+' = '+eq.dmg+' DMG',x+22,360,21,'#ffffff','left',true);
+    textShadow(eq.hit+'% x '+eq.raw+' - '+eq.def+' = '+eq.dmg+' DMG',x+22,360,20,'#ffffff','left',true);
     if(eq.lethal){
       rr(x+w-108,342,88,32,7);ctx.fillStyle='#c4002e';ctx.fill();
       ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.stroke();
@@ -779,13 +782,13 @@ function armSkill(i){
   log('Armed '+skill[0]+': click a target');
 }
 function drawMissionsScreen(){
-  panel(8,64,884,648,'rgba(38,21,5,.97)','#c98a2d');
-  textShadow('CHOOSE A MISSION',36,100,30,'#ffd23e','left',true);
+  panel(8,64,884,648,'rgba(4,43,40,.97)','#ffd23e');
+  textShadow('9 BATTLES OF THE COMB',36,100,34,'#ffe14d','left',true);
   text('Rout the wasps, defend the Queen, or reach the hive gate. Read the Waggle Forecast first.',36,128,13,'#e8c98a');
   MISSIONS.forEach((m,i)=>{
     const cx=28+(i%3)*288,cy=150+Math.floor(i/3)*168,cw=272,ch=152;
     const isBoss=m.boss>=0;
-    panel(cx,cy,cw,ch,isBoss?'#3d0d18':'#2e1a06',isBoss?'#ff4d6d':'#c98a2d');
+    panel(cx,cy,cw,ch,isBoss?'#5e0a24':(i%3===0?'#0e5a50':i%3===1?'#6b3a08':'#4a1e6b'),isBoss?'#ff4d6d':'#ffd23e');
     text(m.name,cx+14,cy+24,16,'#ffffff','left',true);
     const obj=m.objective==='rout'?'ROUT all wasps':m.objective==='defend'?'DEFEND Queen '+m.turns+' turns':'REACH the hive gate';
     rr(cx+14,cy+40,190,22,6);ctx.fillStyle=isBoss?'#c4002e':'#3f7a14';ctx.fill();
@@ -794,16 +797,16 @@ function drawMissionsScreen(){
     text(m.blurb,cx+14,cy+82,11.5,'#e8c98a');
     text('Squad: '+m.squad.map(ci=>BEE_CLASSES[ci][1]).join(' ')+'   Wasps: '+(m.wasps.length+(isBoss?1:0)),
       cx+14,cy+104,12,'#ffd23e','left',true);
-    if(isBoss){drawWaspShape(cx+cw-52,cy+112,.8,BOSSES[m.boss][8],true);
+    if(isBoss){drawWaspShape(cx+cw-58,cy+110,1.05,BOSSES[m.boss][8],true);
       text(BOSSES[m.boss][0].split(',')[0],cx+14,cy+128,12,'#ffb3ab','left',true)}
-    else drawBeeShape(cx+cw-52,cy+112,.8,BEE_CLASSES[m.squad[0]][1],false);
+    else drawBeeShape(cx+cw-58,cy+110,1.05,BEE_CLASSES[m.squad[0]][1],false);
     buttons.push({x:cx,y:cy,w:cw,h:ch,action:()=>loadMission(i)});
   });
   text('Click a mission to play. Keys: E end turn · Q queen call · Tab next bee · M missions · U codex · Esc battle',
     450,692,12,'#cbb27f','center');
   // right roster panel
   const x=900,w=372;
-  panel(x,64,w,648,'rgba(38,21,5,.97)','#c98a2d');
+  panel(x,64,w,648,'rgba(4,43,40,.97)','#ffd23e');
   text('YOUR SQUAD',x+16,92,18,'#ffd23e','left',true);
   const squad=MISSIONS[S.mission].squad;
   squad.forEach((ci,i)=>{
@@ -823,13 +826,13 @@ function drawMissionsScreen(){
   button(x+12,660,w-24,40,'CODEX: 18 CLASSES [U]','#5b2e6b','#ffffff',()=>{S.screen='codex'});
 }
 function drawCodexScreen(){
-  panel(8,64,1264,648,'rgba(38,21,5,.97)','#c98a2d');
+  panel(8,64,1264,648,'rgba(4,43,40,.97)','#ffd23e');
   textShadow('BEE CODEX — 18 CLASSES · 36 SKILLS',28,94,26,'#ffd23e','left',true);
   text('Click a class. Every class carries 2 Swarm skills; the sting equation decides the rest.',28,120,12.5,'#e8c98a');
   BEE_CLASSES.forEach((cls,i)=>{
     const cx=28+(i%3)*196,cy=140+Math.floor(i/3)*76,cw=184,ch=66;
     const sel=S.codexClass===i;
-    panel(cx,cy,cw,ch,sel?'#5a3a08':'#2e1a06',sel?'#ffffff':'#8a5a1d');
+    panel(cx,cy,cw,ch,sel?'#8a5a08':'#0e4a42',sel?'#ffffff':'#2ee6c8');
     drawBeeShape(cx+36,cy+34,.62,cls[1],false);
     text(cls[0],cx+72,cy+22,12,'#ffffff','left',true);
     text(cls[2],cx+72,cy+40,10.5,'#ffd23e');
@@ -838,8 +841,8 @@ function drawCodexScreen(){
   });
   // detail panel
   const cls=BEE_CLASSES[S.codexClass],x=636,w=300;
-  panel(x,140,w,456,'#170c02','#ffe14d');
-  drawBeeShape(x+66,206,1.25,cls[1],false);
+  panel(x,140,w,456,'#3a1c05','#ffe14d');
+  drawBeeShape(x+70,210,1.65,cls[1],false);
   text(cls[0],x+130,182,19,'#ffffff','left',true);
   text(cls[2]+' · glyph '+cls[1],x+130,206,13,'#ffd23e');
   text('HP '+cls[3]+'  ATK '+cls[4]+'  DEF '+cls[5],x+130,230,13,'#ffffff','left',true);
@@ -950,6 +953,7 @@ function setupShot(name){
       'Preview: 100% x 13 - 1 = 12 DMG LETHAL',
       'Click the wasp again to strike!'];
     selectUnit(bees[0]);S.preview=wasps[0];
+    const fp=hexCenter(7,3);S.floats=[{x:fp.x-40,y:fp.y-86,text:'-12 LETHAL!',color:'#ffffff'}];
   }else if(name==='missions'){
     loadMission(2,37);S.screen='missions';S.swarm=54;
   }else if(name==='unit'){
@@ -969,6 +973,7 @@ function setupShot(name){
       'Swarm meter full: QUEEN\'S CALL ready [Q]',
       'Objective: rout every wasp, boss included'];
     selectUnit(bees[0]);S.preview=boss;
+    const bp=hexCenter(8,3);S.floats=[{x:bp.x-30,y:bp.y-118,text:'BOSS PHASE 2!',color:'#ffffff'}];
   }
 }
 
