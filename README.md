@@ -1,39 +1,43 @@
+[![make.fun · best-turn-based-tactics-game-20261213-1600](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+[![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/DarkSuiter/hiveward/rank.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+[![reward](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/DarkSuiter/hiveward/reward.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600?utm_source=github&utm_medium=readme&utm_campaign=best-turn-based-tactics-game-20261213-1600)
+
 # HIVEWARD — hex tactics: bees vs wasps
 
-Forecast the waggle, sting by equation.
+Turn-based tactics on an 11x8 honeycomb hex grid. Gold bees defend the hive
+from dark-red wasps across 9 missions: rout the wasps, defend Queen Aurelia,
+or slip a bee through to the hive gate.
 
-A complete turn-based tactics game on an 11x8 honeycomb hex grid. Gold bees
-defend the hive against dark-red wasps across 9 missions (rout, defend the
-Queen, reach the hive gate), with 18 bee classes, 36 skills, 12 wasp types
-and 3 bosses with real phase-2 behaviour.
+## How to play
 
-## Systems
+- Click a bee: blue hexes are its move range (numbers are move cost; honey
+  costs 2, wax walls block movement and line of sight), red-ringed wasps are
+  in sting range.
+- Click a wasp to preview the **sting equation** — `hit% x ATK - DEF = DMG`,
+  with a LETHAL tag when the sting kills — then click it again to strike.
+- The **Waggle Forecast** shows the next three turns (NOW / +1 / +2):
+  BLOOM doubles flower healing and adds HIT, POLLEN adds HIT and doubles
+  Swarm charge, WIND hurts ranged HIT but grants +1 MOV. Plan around it.
+- Stinging, standing on flowers, and felling wasps charge the **Swarm
+  meter**. Skills spend it; at 100, **QUEEN'S CALL** refreshes every bee
+  with +2 MOV and healing.
+- Terrain matters: flowers heal, honey slows, wax walls block sight, the
+  hive gate is an objective.
+- Three bosses (Vexalia, Mordath, Seraphine) enter **PHASE 2** at half HP:
+  summoning drones, volleying the squad, or healing with +3 ATK.
 
-- **Waggle Forecast** — the next 3 turns are shown (BLOOM / POLLEN / WIND),
-  each with a real effect on healing, accuracy, swarm charge and movement.
-- **Sting equation** — every attack previews `HIT% x ATK - ARMOR = DMG`,
-  with a LETHAL tag when the sting kills. Click the wasp again to strike.
-- **Swarm meter** — stings and kills charge it; skills spend it; at 100 the
-  Queen's Call refreshes every bee with +2 MOV and +4 HP.
-- **Terrain** — flowers heal and buff, honey slows movement (cost 2), wax
-  walls block movement and line of sight, the hive gate is an objective.
-- **Turn order** — SPD bar, enemy AI that advances, focuses the Queen and
-  the weakest bee, poison/stun/mark/shield status effects.
+Content: 18 bee classes, 36 skills (2 per class), 12 wasp types, 9 missions,
+3 bosses. Enemy wasps hunt the Queen first, then your weakest bee.
 
-## Play
+Keys: E end turn, Q queen's call, Tab next bee, M missions, U codex,
+Esc back to battle. Mouse clicks hexes and buttons.
 
-Open `game/index.html` in a browser (no network, no build step), or run
-`node serve.ts` and visit http://localhost:8080.
+## Run
 
-- Click a gold bee: blue hexes are moves (number = cost), red hexes are
-  sting range. Click a wasp in range for the equation, again to strike.
-- Skill buttons spend swarm. `E` end turn, `Q` Queen's Call, `Tab` next
-  bee, `M` mission road, `U` class codex, `Esc` back to battle.
-- Win by routing the wasps, defending Queen Aurelia, or reaching the gate.
-  Lose if the Queen falls. Bosses enter phase 2 at half HP.
+`node serve.ts` then open http://localhost:8080 — or open `game/index.html`
+directly. No network, no assets, one file.
 
-## Hand-in
+## Hand in
 
-`main.ts` (Node 22, standard library only) copies `game/` and
-`screenshots/` to `/output` (or `MAKEFUN_OUTPUT_DIR`) and writes
-`dossier.json` via the vendored `vendor/makefun-game.ts`.
+`mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts` copies `game/` and
+`screenshots/` to the output directory and writes `dossier.json`.

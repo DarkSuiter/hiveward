@@ -2,1072 +2,1010 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HIVEWARD — Hex Tactics: Bees vs Wasps</title>
+<title>HIVEWARD — hex tactics: bees vs wasps</title>
 <style>
-  html,body{margin:0;padding:0;background:#160d02;height:100%;overflow:hidden}
-  body{display:flex;align-items:center;justify-content:center;
-    background:radial-gradient(1200px 700px at 50% 38%,#3a2205 0%,#1d1102 55%,#0d0701 100%)}
-  canvas{display:block;width:min(100vw,177.78vh);height:auto;aspect-ratio:16/9;
-    box-shadow:0 18px 70px rgba(0,0,0,.75),0 0 0 2px #6b4510;cursor:pointer}
+  html,body{margin:0;padding:0;background:#1a0f04;height:100%;overflow:hidden}
+  #wrap{display:flex;align-items:center;justify-content:center;height:100vh;background:radial-gradient(ellipse at 50% 40%,#3a2208 0%,#1a0f04 70%)}
+  canvas{display:block;box-shadow:0 0 60px rgba(0,0,0,.8);cursor:pointer}
 </style>
 </head>
 <body>
-<canvas id="cv" width="1280" height="720" aria-label="HIVEWARD hex tactics game"></canvas>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
 <script>
 'use strict';
-/* HIVEWARD — hex tactics: bees vs wasps.
-   Forecast the waggle, sting by equation. Original game, no assets, no network.
-   Play: click a gold bee, blue hexes = move, red hexes = sting range.
-   Click a wasp in range to see the sting equation, click again to strike.
-   E = end turn, Q = Queen's Call, Tab = next bee, M = missions, U = classes. */
+/* HIVEWARD — turn-based hex tactics. Gold bees defend the hive from dark wasps.
+   Read the Waggle Forecast three turns ahead, spend the Swarm meter on skills,
+   and check the sting equation before you commit: hit% x ATK - DEF = damage. */
 
-// ---------- deterministic rng ----------
-function mulberry(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
-  let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
-  return((t^t>>>14)>>>0)/4294967296;}}
-const params=new URLSearchParams(location.search);
-const SEED=parseInt(params.get('seed')||'7',10)||7;
-let rng=mulberry(SEED);
-const clamp=(v,a,b)=>v<a?a:v>b?b:v;
-const key=(c,r)=>c+','+r;
+// ---------------------------------------------------------------- seeded rng
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const clamp=(v,lo,hi)=>v<lo?lo:v>hi?hi:v;
+const COLS=11,ROWS=8;
 
-// ---------- content: 18 bee classes ----------
-// [name, role, hp, atk, def, mov, rng, spd, hue, glyph]
-const CLASSES=[
- ['Queen Aurelia','sovereign',34,11,5,3,2,7,46,'crown'],
- ['Lancer Bee','piercer',24,13,3,5,1,9,44,'spear'],
- ['Bulwark Bee','guardian',32,9,7,3,1,4,40,'shield'],
- ['Dartwing','skirmisher',20,11,2,6,2,11,50,'dart'],
- ['Pollen Cleric','healer',21,8,3,4,2,6,52,'bloom'],
- ['Honey Alchemist','bomber',20,12,2,4,3,5,36,'flask'],
- ['Wax Mason','builder',26,9,6,3,1,4,42,'brick'],
- ['Stinger Knight','duelist',26,14,4,4,1,8,45,'sword'],
- ['Nectar Archer','ranger',19,12,2,4,4,8,48,'bow'],
- ['Drone Herald','buffer',22,8,3,5,2,10,54,'horn'],
- ['Amber Monk','striker',24,12,4,5,1,10,38,'fist'],
- ['Propolis Sage','hexer',19,13,2,3,3,6,34,'rune'],
- ['Comb Ranger','scout',21,10,3,6,3,10,49,'eye'],
- ['Royal Guard','sentinel',30,11,6,3,1,5,43,'tower'],
- ['Venom Apiarist','poisoner',20,10,2,4,2,7,80,'drop'],
- ['Sunwing Ace','flyer',22,13,3,7,1,12,47,'wing'],
- ['Hive Oracle','seer',18,9,2,3,3,7,56,'star'],
- ['Gilded Berserker','bruiser',28,15,2,4,1,6,41,'axe'],
+// ---------------------------------------------------------------- bee classes
+// [name, glyph, role, hp, atk, def, spd, mov, rng, hit, skillA, skillB]
+// skill = [name, swarmCost, kind, power, blurb]
+const BEE_CLASSES=[
+['Stinger Knight','K','Frontline',34,13,4,7,4,1,95,['Lance Sting',20,'dmg',6,'+6 dmg strike'],['Wax Aegis',25,'shield',10,'+10 shield self']],
+['Honey Archer','A','Ranged',24,11,2,8,4,3,90,['Pollen Volley',25,'aoe',6,'6 dmg to target+neighbours'],['Deadeye Mark',15,'mark',0,'Mark: +15 HIT taken']],
+['Druid of Bloom','D','Healer',26,8,2,6,4,2,88,['Nectar Mend',20,'heal',12,'Heal ally 12'],['Thorn Snare',20,'stun',0,'Stun a wasp 1 turn']],
+['Scout Darter','S','Skirmisher',22,10,1,12,6,1,96,['Wing Dash',10,'dash',3,'+3 MOV now'],['Needle Flurry',30,'dmg',8,'+8 dmg strike']],
+['Royal Guard','G','Tank',44,11,6,5,3,1,92,['Bulwark',20,'shield',14,'+14 shield self'],['Hive Slam',25,'aoe',7,'7 dmg around target']],
+['Pollen Alchemist','P','Debuff',25,9,2,7,4,2,90,['Venom Vial',20,'poison',4,'Poison 4/turn x3'],['Acid Splash',25,'pierce',7,'7 dmg ignores DEF']],
+['Waggle Oracle','O','Forecast',24,8,2,9,4,2,92,['Foresight',15,'swarm',30,'+30 Swarm'],['Fate Mark',15,'mark',0,'Mark: +15 HIT taken']],
+['Amber Lancer','L','Cavalry',30,14,3,10,5,1,93,['Charge Sting',25,'dmg',7,'+7 dmg strike'],['Second Wind',20,'heal',9,'Heal self 9']],
+['Wax Engineer','E','Control',27,9,3,6,4,2,89,['Wax Seal',20,'stun',0,'Stun a wasp 1 turn'],['Repair Comb',20,'heal',10,'Heal ally 10']],
+['Thorn Ranger','R','Ranged',23,12,1,9,5,3,91,['Piercing Thorn',25,'pierce',8,'8 dmg ignores DEF'],['Caltrop Pollen',20,'poison',3,'Poison 3/turn x3']],
+['Queen Handmaiden','H','Support',28,9,3,8,4,2,90,['Royal Nectar',25,'heal',14,'Heal ally 14'],['Call the Swarm',10,'swarm',40,'+40 Swarm']],
+['Bumble Bruiser','B','Bruiser',40,15,4,5,3,1,88,['Belly Slam',25,'aoe',8,'8 dmg around target'],['Honey Skin',20,'shield',12,'+12 shield self']],
+['Shadow Drone','N','Assassin',21,15,1,13,6,1,97,['Silent Sting',30,'pierce',9,'9 dmg ignores DEF'],['Vanish Step',15,'dash',4,'+4 MOV now']],
+['Sun Herald','U','Buffer',26,10,2,8,4,2,91,['Solar Mark',15,'mark',0,'Mark: +15 HIT taken'],['Dawn Volley',25,'aoe',6,'6 dmg to target+neighbours']],
+['Comb Warden','W','Tank',38,10,5,6,3,1,90,['Comb Wall',20,'shield',12,'+12 shield self'],['Root Sting',20,'stun',0,'Stun a wasp 1 turn']],
+['Nectar Duelist','V','Duelist',27,13,2,11,5,1,95,['Riposte Sting',20,'dmg',5,'+5 dmg strike'],['Venom Edge',20,'poison',4,'Poison 4/turn x3']],
+['Storm Wing','T','Ranged',24,12,2,10,5,2,92,['Gale Shot',20,'dmg',6,'+6 dmg strike'],['Tailwind',10,'dash',3,'+3 MOV now']],
+['Elder Sage','Y','Sage',25,11,3,7,4,3,94,['Ancient Sting',30,'pierce',10,'10 dmg ignores DEF'],['Hive Blessing',30,'heal',16,'Heal ally 16']],
 ];
-// ---------- content: 12 wasp types ----------
-// [name, role, hp, atk, def, mov, rng, spd, shape]
-const ENEMIES=[
- ['Paper Wasp','raider',16,9,2,5,1,8,'plain'],
- ['Hornet Brute','bruiser',26,12,4,3,1,4,'horns'],
- ['Needle Wasp','sniper',15,11,1,4,4,7,'needle'],
- ['Ash Wasp','skirmisher',17,10,2,6,1,11,'ash'],
- ['Venom Drone','poisoner',16,8,2,4,2,6,'drop'],
- ['Ironjaw Wasp','guardian',28,10,7,3,1,3,'jaw'],
- ['Dusk Stalker','assassin',18,14,1,6,1,12,'claw'],
- ['Tar Wasp','bomber',17,12,2,4,3,5,'tar'],
- ['Sickle Wasp','duelist',20,12,3,5,1,9,'sickle'],
- ['Grave Hornet','hexer',19,13,2,3,3,6,'rune'],
- ['Razorwing','flyer',18,11,2,7,1,12,'razor'],
- ['Cinder Wasp','raider',21,11,3,4,2,7,'ember'],
+
+// ---------------------------------------------------------------- wasp types
+// [name, hp, atk, def, spd, mov, rng, hit, shapeVariant, blurb]
+const WASP_TYPES=[
+['Raider Wasp',20,9,2,9,5,1,88,0,'Fast hive raider'],
+['Spear Hornet',24,11,2,8,4,2,87,1,'Throws barbed spears'],
+['Armour Jacket',34,10,5,5,3,1,86,2,'Plated thorax'],
+['Venom Spitter',19,8,1,8,4,3,85,3,'Spits venom from afar'],
+['Dusk Stalker',18,13,1,12,6,1,92,4,'Strikes from shadow'],
+['Siege Hornet',38,13,4,4,3,1,84,2,'Living battering ram'],
+['Needle Dancer',20,11,2,11,5,1,93,5,'Never stands still'],
+['Ash Drone',16,8,1,10,5,1,87,0,'Swarm fodder'],
+['Blood Lancer',26,14,2,9,5,1,90,1,'Charges the weakest'],
+['Wax Reaver',28,12,3,7,4,1,88,6,'Chews through wax walls'],
+['Night Archer',21,11,2,8,4,3,89,3,'Silent arrows at dusk'],
+['Crimson Brute',36,15,3,6,4,1,87,6,'All muscle, no mercy'],
 ];
-// ---------- content: 3 bosses ----------
+
+// ---------------------------------------------------------------- bosses
+// [name, hp, atk, def, spd, mov, rng, hit, shapeVariant, phase2Kind, phase2Blurb]
 const BOSSES=[
- {name:'VESKAR, THE PAPER KING',type:1,hp:64,atk:15,def:5,mov:3,rng:1,spd:5,
-  phase:'PHASE 2 · CROWN OF THORNS: +ATK, +RNG, summons raiders'},
- {name:'MOTHER OF NEEDLES',type:2,hp:56,atk:16,def:3,mov:4,rng:4,spd:8,
-  phase:'PHASE 2 · THOUSAND STINGS: volley hits every bee in range'},
- {name:'QUEEN VESPA ULTIMA',type:6,hp:78,atk:17,def:6,mov:4,rng:2,spd:9,
-  phase:'PHASE 2 · FINAL WAGGLE: +SPD, heals on sting, gate burns'},
+['VEXALIA, Hornet Matriarch',78,15,4,8,4,2,90,6,'summon','PHASE 2: summons 2 Ash Drones'],
+['MORDATH, the Wax-Eater',96,16,5,6,3,1,88,2,'volley','PHASE 2: volley hits every bee in range 3'],
+['SERAPHINE, Crimson Queen',110,17,5,9,4,2,92,5,'healbuff','PHASE 2: heals 25 and gains +3 ATK'],
 ];
-// ---------- content: 36 skills (2 per class) ----------
-// [name, swarm cost, kind, power, text]
-const SKILLS=[
- ['Royal Decree',20,'buff',3,'All bees +3 ATK this turn'],
- ['Golden Aegis',25,'shield',10,'Queen gains 10 shield'],
- ['Piercing Charge',15,'strike',7,'Strike +7, ignores armor'],
- ['Sky Lunge',10,'dash',3,'Move +3 then strike'],
- ['Wax Wall Stance',15,'shield',12,'Gain 12 shield, taunt'],
- ['Comb Slam',15,'aoe',6,'6 dmg to all adjacent wasps'],
- ['Twin Darts',15,'strike',5,'Strike twice at +5'],
- ['Slipstream',10,'dash',4,'Move +4, +20 HIT'],
- ['Pollen Mend',15,'heal',12,'Heal an ally 12'],
- ['Bloom Field',25,'healall',6,'Heal all bees 6'],
- ['Honey Bomb',20,'aoe',9,'9 dmg in radius 1'],
- ['Sticky Resin',15,'slow',2,'Wasps in radius 1 lose 2 MOV'],
- ['Raise Wax',10,'wall',0,'Raise a wax wall on a hex'],
- ['Repair Comb',10,'heal',9,'Heal Queen or ally 9'],
- ['Oath Sting',15,'strike',8,'Strike +8 vs full-HP wasp'],
- ['Guard the Queen',10,'shield',8,'Queen + adjacent gain 8 shield'],
- ['Nectar Volley',20,'aoe',7,'7 dmg, range 4, radius 1'],
- ['Sweet Spot',10,'buff',25,'+25 HIT this turn'],
- ['Waggle Anthem',20,'buff',2,'All bees +2 MOV'],
- ['Rally Hum',15,'healall',4,'Heal all bees 4'],
- ['Amber Palm',15,'strike',6,'Strike +6 and stun'],
- ['Still Mind',10,'shield',9,'Gain 9 shield, cleanse'],
- ['Propolis Hex',20,'slow',3,'Target -3 ATK, -2 MOV'],
- ['Read the Comb',10,'buff',20,'Forecast locked: +20 HIT'],
- ['Mark Prey',10,'mark',4,'Target takes +4 from all stings'],
- ['Far Sight',10,'buff',1,'+1 RNG this turn'],
- ['Last Bastion',25,'shield',14,'Gain 14 shield, cannot fall'],
- ['Counter Sting',15,'strike',6,'Strike +6, counter next hit'],
- ['Venom Dose',15,'poison',4,'Poison: 4 dmg for 3 turns'],
- ['Antidote Mist',15,'healall',5,'Cleanse + heal all 5'],
- ['Solar Dive',20,'strike',9,'Strike +9 from the sun'],
- ['Wingbeat Gale',15,'aoe',5,'Push wasps back, 5 dmg'],
- ['Fated Sting',20,'strike',10,'Strike +10, always hits'],
- ['Second Sight',10,'buff',30,'+30 HIT, see forecast +1'],
- ['Frenzy Comb',15,'strike',8,'Strike +8, take 3 recoil'],
- ['Unbroken Gold',20,'shield',11,'Gain 11 shield, +3 ATK'],
-];
-// ---------- content: 9 missions ----------
-// objective: rout | defend | gate ; foes: enemy type indices; boss: index or -1
+
+// ---------------------------------------------------------------- missions
+// objective: rout | defend (survive turns, Queen must live) | reach (a bee ends on the gate)
+// wasps: [typeIndex, col, row]; boss: bossIndex or -1 at [col,row]
 const MISSIONS=[
- {name:'First Waggle',obj:'rout',foes:[0,0,3,4,10],boss:-1,turns:10,
-  brief:'Rout the raiders at the clover edge.'},
- {name:'Honey Under Siege',obj:'defend',foes:[0,1,3,3,7,0],boss:-1,turns:8,
-  brief:'Defend Queen Aurelia for 8 turns.'},
- {name:'The Waxen Gate',obj:'gate',foes:[0,5,2,3,8,4],boss:-1,turns:9,
-  brief:'Reach the hive gate with any bee.'},
- {name:'Paper Crown',obj:'rout',foes:[0,0,1,8,2,3],boss:0,turns:12,
-  brief:'Break Veskar, the Paper King.'},
- {name:'Pollen Drought',obj:'defend',foes:[7,3,10,4,9,0,3],boss:-1,turns:9,
-  brief:'Hold the last flowers. Queen must live.'},
- {name:'Needle Rain',obj:'gate',foes:[2,2,10,6,0,8,4],boss:-1,turns:9,
-  brief:'Cross the needle fields to the gate.'},
- {name:'Mother of Needles',obj:'rout',foes:[2,6,8,10,3,2],boss:1,turns:12,
-  brief:'Silence the Mother of Needles.'},
- {name:'Ashen Comb',obj:'defend',foes:[11,1,5,6,9,7,0],boss:-1,turns:10,
-  brief:'The comb burns. Defend the Queen.'},
- {name:'QUEEN VESPA ULTIMA',obj:'rout',foes:[6,1,9,8,11,2],boss:2,turns:14,
-  brief:'End the wasp queen. Save the hive.'},
+{name:'1. First Sting',objective:'rout',turns:0,seed:11,squad:[0,1,2,3,4,7],boss:-1,bossAt:null,
+ wasps:[[7,8,1],[0,9,3],[7,8,5],[0,9,6],[3,10,2]],blurb:'Drive the raiders from the comb.'},
+{name:'2. Honey Trap',objective:'rout',turns:0,seed:23,squad:[0,1,5,6,9,11],boss:-1,bossAt:null,
+ wasps:[[0,8,2],[1,9,4],[7,8,6],[0,10,1],[4,9,6]],blurb:'Honey slows everyone. Plan the crossing.'},
+{name:'3. Matriarch at the Gate',objective:'rout',turns:0,seed:37,squad:[0,1,2,4,7,10],boss:0,bossAt:[9,3],
+ wasps:[[7,8,1],[0,8,5],[1,10,6],[7,10,1]],blurb:'Vexalia herself leads the assault.'},
+{name:'4. Hold the Queen',objective:'defend',turns:6,seed:41,squad:[4,0,2,10,14,1],boss:-1,bossAt:null,
+ wasps:[[0,9,1],[4,10,3],[0,9,5],[1,10,6],[6,8,3]],blurb:'Keep the Queen alive for 6 turns.'},
+{name:'5. Wax Wall Maze',objective:'reach',turns:0,seed:53,squad:[3,12,16,1,6,8],boss:-1,bossAt:null,
+ wasps:[[9,7,2],[0,8,5],[3,9,1],[6,9,6]],blurb:'Slip a bee through to the hive gate.'},
+{name:'6. The Wax-Eater',objective:'rout',turns:0,seed:67,squad:[11,0,5,9,13,2],boss:1,bossAt:[9,4],
+ wasps:[[9,8,2],[2,8,6],[0,10,1],[8,10,6]],blurb:'Mordath is chewing through the wall.'},
+{name:'7. Dusk Ambush',objective:'rout',turns:0,seed:71,squad:[12,3,15,1,17,10],boss:-1,bossAt:null,
+ wasps:[[4,8,1],[4,9,6],[10,10,3],[6,8,4],[0,9,2]],blurb:'Stalkers strike at dusk. Watch the forecast.'},
+{name:'8. Queen Under Siege',objective:'defend',turns:8,seed:83,squad:[4,14,0,2,10,13],boss:-1,bossAt:null,
+ wasps:[[8,9,1],[5,10,4],[0,9,6],[1,10,2],[11,8,4]],blurb:'Eight turns. The Queen must not fall.'},
+{name:'9. Crimson Queen',objective:'rout',turns:0,seed:97,squad:[0,7,12,17,10,4],boss:2,bossAt:[9,3],
+ wasps:[[11,8,1],[8,8,6],[10,10,6],[4,10,1]],blurb:'End Seraphine. Save the hive.'},
 ];
-const FORECASTS=[
- {id:'BLOOM',icon:'✿',col:'#ff8fc7',text:'Flowers heal x2, +10 HIT'},
- {id:'POLLEN',icon:'❋',col:'#ffd94d',text:'+15 HIT, swarm charges x2'},
- {id:'WIND',icon:'≋',col:'#7fd4ff',text:'Ranged -15 HIT, +1 MOV'},
-];
-function contentCounts(){return{classes:CLASSES.length,enemies:ENEMIES.length,
-  missions:MISSIONS.length,skills:SKILLS.length,bosses:BOSSES.length};}
 
-// ---------- board ----------
-const COLS=11,ROWS=8,R=41;
-const OX=86,OY=118; // center of hex (0,0)
-function hexCenter(c,r){return{x:OX+c*R*1.5,y:OY+r*R*1.732+(c%2?R*0.866:0)};}
-function hexDist(a,b){ // offset -> cube (odd-q)
-  const ac=a.c,ar=a.r-(a.c-(a.c&1))/2,bc=b.c,br=b.r-(b.c-(b.c&1))/2;
-  const dq=ac-bc,dr=ar-br;return Math.max(Math.abs(dq),Math.abs(dr),Math.abs(dq+dr));}
-const DIRS_EVEN=[[1,0],[1,-1],[0,-1],[-1,-1],[-1,0],[0,1]];
-const DIRS_ODD=[[1,1],[1,0],[0,-1],[-1,0],[-1,1],[0,1]];
-function neighbors(c,r){const d=(c%2)?DIRS_ODD:DIRS_EVEN;
-  return d.map(([dc,dr])=>({c:c+dc,r:r+dr}))
-    .filter(p=>p.c>=0&&p.c<COLS&&p.r>=0&&p.r<ROWS);}
-function hexAt(x,y){let best=null,bd=1e9;
-  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){const p=hexCenter(c,r);
-    const d=(p.x-x)*(p.x-x)+(p.y-y)*(p.y-y);if(d<bd){bd=d;best={c,r};}}
-  return bd<R*R*1.1?best:null;}
-
-// ---------- game state ----------
-const SQUAD=[0,1,2,4,8,15]; // queen, lancer, bulwark, cleric, archer, ace
-let G=null;
-function makeUnit(side,idx,c,r,bossIdx){
-  if(side==='bee'){const d=CLASSES[idx];return{id:side+idx+'_'+c+'_'+r,side,idx,
-    name:d[0],role:d[1],hp:d[2],maxhp:d[2],atk:d[3],def:d[4],mov:d[5],rng:d[6],
-    spd:d[7],hue:d[8],glyph:d[9],c,r,shield:0,moved:false,acted:false,
-    poison:0,stun:0,slow:0,mark:0,hitBuff:0,atkBuff:0,movBuff:0,rngBuff:0,boss:-1};}
-  if(bossIdx>=0){const b=BOSSES[bossIdx],d=ENEMIES[b.type];
-    return{id:'boss'+bossIdx,side,idx:b.type,name:b.name,role:'BOSS',
-      hp:b.hp,maxhp:b.hp,atk:b.atk,def:b.def,mov:b.mov,rng:b.rng,spd:b.spd,
-      shape:d[8],c,r,shield:0,moved:false,acted:false,poison:0,stun:0,slow:0,
-      mark:0,hitBuff:0,atkBuff:0,movBuff:0,rngBuff:0,boss:bossIdx,phase2:false};}
-  const d=ENEMIES[idx];return{id:side+idx+'_'+c+'_'+r,side,idx,name:d[0],role:d[1],
-    hp:d[2],maxhp:d[2],atk:d[3],def:d[4],mov:d[5],rng:d[6],spd:d[7],shape:d[8],
-    c,r,shield:0,moved:false,acted:false,poison:0,stun:0,slow:0,mark:0,
-    hitBuff:0,atkBuff:0,movBuff:0,rngBuff:0,boss:-1};
+function contentCounts(){
+  let skills=0; for(const c of BEE_CLASSES) skills+=2;
+  return {classes:BEE_CLASSES.length,wasps:WASP_TYPES.length,missions:MISSIONS.length,skills:skills,bosses:BOSSES.length};
 }
-function genTerrain(mission){
-  const r2=mulberry(SEED*131+mission*17+5),t={};
-  const put=(c,r,v)=>{if(c>=0&&c<COLS&&r>=0&&r<ROWS)t[key(c,r)]=v;};
-  // hand-placed anchors so every map reads the same way
-  put(10,3,'gate');put(0,3,'hive');put(0,4,'hive');
-  const flowers=[[3,1],[3,6],[5,3],[7,1],[7,6],[5,6],[2,4]];
-  const honey=[[4,2],[4,5],[6,4],[8,3],[2,2]];
-  const wax=[[5,1],[5,5],[6,2],[6,6],[8,5],[3,3]];
-  flowers.forEach(([c,r])=>put(c,r,'flower'));
-  honey.forEach(([c,r])=>put(c,r,'honey'));
-  wax.forEach(([c,r])=>put(c,r,'wax'));
-  // seeded scatter, kept off spawn columns
-  for(let i=0;i<6;i++){const c=2+Math.floor(r2()*7),r=Math.floor(r2()*ROWS);
-    if(!t[key(c,r)])put(c,r,r2()<0.5?'flower':'honey');}
-  if(mission>=4)put(6,3,'wax');
-  if(mission>=7){put(4,3,'honey');put(7,4,'flower');}
-  return t;
+const FORECAST_TYPES={
+  BLOOM:{color:'#ff7eb6',desc:'BLOOM: flowers heal x2, bees +10 HIT'},
+  POLLEN:{color:'#ffd23e',desc:'POLLEN: bees +10 HIT, Swarm charge x2'},
+  WIND:{color:'#7ed6ff',desc:'WIND: ranged -15 HIT, bees +1 MOV'},
+};
+// ---------------------------------------------------------------- hex math
+// flat-top hexes, odd columns shifted down half a row
+const HEX_RX=49,HEX_RY=36,HEX_DX=76,HEX_DY=71,BOARD_X=64,BOARD_Y=140;
+function hexCenter(col,row){return{x:BOARD_X+col*HEX_DX,y:BOARD_Y+row*HEX_DY+(col%2?35:0)}}
+function hexNeighbors(col,row){
+  const odd=col%2===1;
+  const d=odd?[[1,0],[1,1],[0,1],[-1,1],[-1,0],[0,-1]]:[[1,-1],[1,0],[0,1],[-1,0],[-1,-1],[0,-1]];
+  const out=[];for(const[dc,dr]of d){const c=col+dc,r=row+dr;if(c>=0&&c<COLS&&r>=0&&r<ROWS)out.push([c,r])}return out;
 }
-function startMission(mi){
-  rng=mulberry(SEED*1000+mi*77+11);
-  const m=MISSIONS[mi];
-  const beeSpots=[[1,1],[2,2],[1,3],[1,5],[2,5],[2,0]];
-  const foeSpots=[[9,1],[8,2],[9,4],[8,5],[9,6],[7,3],[8,0],[9,2]];
-  const units=[];
-  SQUAD.forEach((ci,i)=>units.push(makeUnit('bee',ci,beeSpots[i][0],beeSpots[i][1],-1)));
-  m.foes.forEach((ei,i)=>units.push(makeUnit('wasp',ei,foeSpots[i][0],foeSpots[i][1],-1)));
-  if(m.boss>=0)units.push(makeUnit('wasp',BOSSES[m.boss].type,9,3,m.boss));
-  const fc=[];const fr=mulberry(SEED*31+mi*7);
-  for(let i=0;i<12;i++)fc.push(Math.floor(fr()*3));
-  G={screen:'battle',mission:mi,turn:1,phase:'bee',units,terrain:genTerrain(mi),
-    sel:null,target:null,swarm:35,forecast:fc,fcIdx:0,over:null,queenCallUsed:false,
-    log:['Mission '+(mi+1)+': '+m.name+' — '+m.brief,
-         'Waggle forecast: '+fc.slice(0,3).map(i=>FORECASTS[i].id).join(' → ')],
-    banner:'',bannerT:0,shake:0,floaters:[],hover:null,skillArm:-1,msg:''};
-  selectUnit(units[1]); // lancer selected: move+range visible at once
-  previewTarget(nearestWasp(units[1]));
+function hexDistance(a,b){ // cube conversion for odd-q offset
+  const ac={x:a[0],z:a[1]-((a[0]-(a[0]&1))>>1)},bc={x:b[0],z:b[1]-((b[0]-(b[0]&1))>>1)};
+  const ay=-ac.x-ac.z,by=-bc.x-bc.z;
+  return Math.max(Math.abs(ac.x-bc.x),Math.abs(ay-by),Math.abs(ac.z-bc.z));
 }
-function unitAt(c,r){return G.units.find(u=>u.hp>0&&u.c===c&&u.r===r)||null;}
-function bees(){return G.units.filter(u=>u.side==='bee'&&u.hp>0);}
-function wasps(){return G.units.filter(u=>u.side==='wasp'&&u.hp>0);}
-function queen(){return G.units.find(u=>u.side==='bee'&&u.idx===0);}
-function forecastNow(){return FORECASTS[G.forecast[G.fcIdx%12]];}
-function log(s){G.log.push(s);if(G.log.length>9)G.log.shift();}
-function floater(c,r,text,col){const p=hexCenter(c,r);
-  G.floaters.push({x:p.x,y:p.y-34,text,col,t:0});}
-
-// ---------- movement / line of sight ----------
-function moveRange(u){
-  const budget=u.mov+u.movBuff-(u.slow>0?2:0)+(forecastNow().id==='WIND'?1:0);
-  const cost={},prev={},q=[{c:u.c,r:u.r}];cost[key(u.c,u.r)]=0;
-  while(q.length){const cur=q.shift(),cc=cost[key(cur.c,cur.r)];
-    for(const n of neighbors(cur.c,cur.r)){
-      const terr=G.terrain[key(n.c,n.r)];
-      if(terr==='wax')continue;
-      const occ=unitAt(n.c,n.r);
-      if(occ&&occ!==u)continue;
-      const step=terr==='honey'?2:1,nc=cc+step;
-      if(nc>budget)continue;
-      if(cost[key(n.c,n.r)]===undefined||nc<cost[key(n.c,n.r)]){
-        cost[key(n.c,n.r)]=nc;prev[key(n.c,n.r)]=cur;q.push(n);}}}
-  delete cost[key(u.c,u.r)];
-  return{cost,prev,budget};
-}
-function losBlocked(a,b){
-  const pa=hexCenter(a.c,a.r),pb=hexCenter(b.c,b.r),steps=24;
-  for(let i=2;i<steps-1;i++){const t=i/steps;
-    const h=hexAt(pa.x+(pb.x-pa.x)*t,pa.y+(pb.y-pa.y)*t);
-    if(h&&G.terrain[key(h.c,h.r)]==='wax'&&
-       !(h.c===a.c&&h.r===a.r)&&!(h.c===b.c&&h.r===b.r))return true;}
-  return false;
-}
-function attackable(u){
-  const rng=u.rng+u.rngBuff;
-  return G.units.filter(v=>v.hp>0&&v.side!==u.side&&
-    hexDist(u,v)<=rng&&hexDist(u,v)>=1&&!losBlocked(u,v));
-}
-function nearestWasp(u){let best=null,bd=99;
-  for(const w of wasps()){const d=hexDist(u,w);if(d<bd){bd=d;best=w;}}return best;}
-
-// ---------- sting equation ----------
-function stingMath(att,def,skillPower){
-  const fc=forecastNow();
-  let hit=78+(att.spd-def.spd)*2+att.hitBuff;
-  if(fc.id==='BLOOM')hit+=10;
-  if(fc.id==='POLLEN')hit+=15;
-  if(fc.id==='WIND'&&(att.rng+att.rngBuff)>1)hit-=15;
-  if(G.terrain[key(def.c,def.r)]==='flower')hit-=8;
-  if(G.terrain[key(att.c,att.r)]==='flower')hit+=6;
-  hit=clamp(Math.round(hit),35,100);
-  const raw=att.atk+att.atkBuff+(skillPower||0)+(def.mark>0?4:0);
-  const armor=def.def;
-  const dmg=Math.max(1,raw-armor);
-  const lethal=dmg>=def.hp+def.shield;
-  return{hit,raw,armor,dmg,lethal,
-    text:hit+'% × '+raw+' − '+armor+' = '+dmg+(lethal?' · LETHAL':'')};
-}
-function dealDamage(att,def,dmg,why){
-  let left=dmg;
-  if(def.shield>0){const s=Math.min(def.shield,left);def.shield-=s;left-=s;}
-  def.hp-=left;
-  floater(def.c,def.r,'-'+dmg+(def.hp<=0?' KILL':''),def.side==='wasp'?'#ffd94d':'#ff6b5e');
-  if(def.hp<=0){def.hp=0;log(def.name+' falls'+(why?' ('+why+')':'')+'.');
-    if(att&&att.side==='bee')gainSwarm(12);}
-  else if(def.boss>=0&&!def.phase2&&def.hp<=def.maxhp/2)enterPhase2(def);
-  return left;
-}
-function gainSwarm(n){const mul=forecastNow().id==='POLLEN'?2:1;
-  G.swarm=clamp(G.swarm+n*mul,0,100);}
-function enterPhase2(boss){
-  boss.phase2=true;boss.atk+=3;boss.spd+=2;boss.rng+=1;
-  G.banner=boss.name+' — PHASE 2';G.bannerT=150;G.shake=8;
-  log(BOSSES[boss.boss].phase);
-  if(boss.boss===0){ // paper king summons raiders
-    [[8,1],[8,6]].forEach(([c,r])=>{if(!unitAt(c,r)&&
-      G.terrain[key(c,r)]!=='wax')G.units.push(makeUnit('wasp',0,c,r,-1));});
-    log('Paper raiders answer the crown!');}
-  if(boss.boss===1){ // needle volley
-    bees().forEach(b=>{if(hexDist(boss,b)<=boss.rng)dealDamage(boss,b,5,'volley');});
-    log('Thousand stings rain on the swarm!');}
-  if(boss.boss===2){boss.hp=Math.min(boss.maxhp,boss.hp+10);
-    log('Vespa Ultima drinks deep and mends 10.');}
-}
-
-// ---------- actions ----------
-function selectUnit(u){G.sel=u;G.skillArm=-1;
-  G.moveCache=(u&&u.side==='bee'&&!u.moved&&!u.acted)?moveRange(u):null;}
-function previewTarget(w){G.target=(w&&w.hp>0)?w:null;}
-function checkEnd(){
-  if(G.over)return true;
-  const m=MISSIONS[G.mission],q=queen();
-  if(!q||q.hp<=0){G.over='defeat';G.banner='THE QUEEN HAS FALLEN';G.bannerT=999;return true;}
-  if(bees().length===0){G.over='defeat';G.banner='THE SWARM IS BROKEN';G.bannerT=999;return true;}
-  if(wasps().length===0){G.over='victory';G.banner='VICTORY — HIVEWARD HOLDS';G.bannerT=999;
-    log('All wasps routed. The comb is safe.');return true;}
-  if(m.obj==='gate'&&bees().some(b=>G.terrain[key(b.c,b.r)]==='gate')){
-    G.over='victory';G.banner='VICTORY — GATE REACHED';G.bannerT=999;
-    log('A bee slips through the hive gate!');return true;}
-  if(m.obj==='defend'&&G.turn>m.turns){
-    G.over='victory';G.banner='VICTORY — QUEEN DEFENDED';G.bannerT=999;
-    log('The siege breaks. Queen Aurelia stands.');return true;}
-  if(G.turn>m.turns+4){G.over='defeat';G.banner='THE WAGGLE FADES';G.bannerT=999;
-    log('Too slow — the wasps regroup.');return true;}
-  return false;
-}
-function doMove(u,c,r){
-  u.c=c;u.r=r;u.moved=true;gainSwarm(2);
-  const terr=G.terrain[key(c,r)];
-  if(terr==='flower'){const heal=forecastNow().id==='BLOOM'?8:4;
-    u.hp=Math.min(u.maxhp,u.hp+heal);floater(c,r,'+'+heal+' ✿','#ff8fc7');
-    log(u.name+' drinks from a bloom (+'+heal+').');}
-  if(terr==='honey')log(u.name+' wades through honey (slow).');
-  selectUnit(u);previewTarget(nearestWasp(u));checkEnd();
-}
-function doAttack(att,def,skillPower,forceHit){
-  const m=stingMath(att,def,skillPower||0);
-  const roll=Math.floor(rng()*100)+1;
-  const hit=forceHit||roll<=m.hit;
-  att.acted=true;att.moved=true;
-  if(hit){log(att.name+' stings '+def.name+': '+m.text+' (roll '+roll+')');
-    dealDamage(att,def,m.dmg,'sting');
-    if(att.boss===2&&att.phase2)att.hp=Math.min(att.maxhp,att.hp+3);
-  }else{log(att.name+' misses '+def.name+' ('+m.hit+'%, roll '+roll+')');
-    floater(def.c,def.r,'MISS','#cfd8dc');}
-  if(att.side==='bee')gainSwarm(6);
-  previewTarget(def.hp>0?def:nearestWasp(att));
-  selectUnit(att);checkEnd();
-  return hit;
-}
-function useSkill(u,slot){
-  const si=u.idx*2+slot,sk=SKILLS[si];
-  if(u.acted){G.msg=u.name+' already acted.';return false;}
-  if(G.swarm<sk[1]){G.msg='Swarm '+G.swarm+'/'+sk[1]+' for '+sk[0]+'.';return false;}
-  const kind=sk[2],pow=sk[3];
-  const needsTarget=(kind==='strike'||kind==='poison'||kind==='mark'||kind==='slow');
-  if(needsTarget&&kind!=='slow'&&!G.target){G.msg='Pick a wasp target first.';return false;}
-  G.swarm-=sk[1];u.acted=true;u.moved=true;
-  log(u.name+' uses '+sk[0]+' (−'+sk[1]+' swarm).');
-  if(kind==='strike'){u.acted=false; // doAttack sets it
-    doAttack(u,G.target,pow,sk[0]==='Fated Sting');
-    if(sk[0]==='Twin Darts'&&G.target.hp>0){u.acted=false;doAttack(u,G.target,pow,false);}
-    if(sk[0]==='Amber Palm'&&G.target.hp>0)G.target.stun=1;
-    if(sk[0]==='Frenzy Comb')dealDamage(null,u,3,'recoil');
-  }else if(kind==='aoe'){
-    const center=G.target||u;
-    wasps().filter(w=>hexDist(center,w)<=1).forEach(w=>dealDamage(u,w,pow,sk[0]));
-    if(sk[0]==='Comb Slam'||sk[0]==='Wingbeat Gale')
-      wasps().filter(w=>hexDist(u,w)===1).forEach(w=>{ // push away
-        const opts=neighbors(w.c,w.r).filter(p=>!unitAt(p.c,p.r)&&
-          G.terrain[key(p.c,p.r)]!=='wax'&&hexDist(u,p)>1);
-        if(opts.length){w.c=opts[0].c;w.r=opts[0].r;}});
-  }else if(kind==='heal'){
-    const ally=bees().sort((a,b)=>(a.hp/a.maxhp)-(b.hp/b.maxhp))[0];
-    ally.hp=Math.min(ally.maxhp,ally.hp+pow);
-    floater(ally.c,ally.r,'+'+pow,'#8dff9a');log(ally.name+' mends '+pow+'.');
-  }else if(kind==='healall'){
-    bees().forEach(b=>{b.hp=Math.min(b.maxhp,b.hp+pow);b.poison=0;});
-    log('Pollen light washes the swarm (+'+pow+' each).');
-  }else if(kind==='shield'){
-    u.shield+=pow;floater(u.c,u.r,'⛨+'+pow,'#7fd4ff');
-    if(sk[0]==='Guard the Queen')queen().shield+=pow;
-    if(sk[0]==='Unbroken Gold')u.atkBuff+=3;
-  }else if(kind==='buff'){
-    if(sk[0]==='Royal Decree')bees().forEach(b=>b.atkBuff+=pow);
-    else if(sk[0]==='Waggle Anthem')bees().forEach(b=>{b.movBuff+=pow;b.moved=false;});
-    else if(sk[0]==='Far Sight')u.rngBuff+=pow;
-    else u.hitBuff+=pow;
-  }else if(kind==='dash'){
-    u.movBuff+=pow;u.moved=false;u.acted=false;
-    log(u.name+' surges (+'+pow+' MOV) — move, then sting.');
-  }else if(kind==='slow'){
-    const center=G.target||u;
-    wasps().filter(w=>hexDist(center,w)<=1).forEach(w=>{w.slow=2;w.atkBuff-=2;});
-    log('Resin gums wasp wings (−MOV, −ATK).');
-  }else if(kind==='poison'){G.target.poison=3;dealDamage(u,G.target,pow,'venom');}
-  else if(kind==='mark'){G.target.mark=3;log(G.target.name+' marked (+4 sting dmg).');}
-  else if(kind==='wall'){
-    const spot=neighbors(u.c,u.r).find(p=>!unitAt(p.c,p.r)&&
-      !G.terrain[key(p.c,p.r)]);
-    if(spot){G.terrain[key(spot.c,spot.r)]='wax';log('A wax wall rises.');}
-    else G.msg='No empty hex for a wall.';
-  }
-  selectUnit(u);checkEnd();return true;
-}
-function queensCall(){
-  if(G.swarm<100){G.msg="Queen's Call needs swarm 100 (now "+G.swarm+').';return false;}
-  G.swarm=0;G.banner="QUEEN'S CALL";G.bannerT=120;
-  bees().forEach(b=>{b.movBuff+=2;b.moved=false;b.acted=false;
-    b.hp=Math.min(b.maxhp,b.hp+4);});
-  log("QUEEN'S CALL: +2 MOV, skills refreshed, +4 HP.");
-  if(G.sel)selectUnit(G.sel);
+function hexLineClear(a,b,terrain){ // sampled line; wax walls block sight
+  const pa=hexCenter(a[0],a[1]),pb=hexCenter(b[0],b[1]),steps=24;
+  for(let i=2;i<steps-1;i++){const t=i/steps,x=pa.x+(pb.x-pa.x)*t,y=pa.y+(pb.y-pa.y)*t;
+    const h=hexAtPixel(x,y);if(h&&terrain[h[1]*COLS+h[0]]==='wall'&&!(h[0]===a[0]&&h[1]===a[1])&&!(h[0]===b[0]&&h[1]===b[1]))return false}
   return true;
 }
+function hexAtPixel(x,y){
+  let best=null,bd=1e9;
+  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){const p=hexCenter(c,r);
+    const d=((x-p.x)/HEX_RX)**2+((y-p.y)/HEX_RY)**2;if(d<bd){bd=d;best=[c,r]}}
+  return bd<=1.15?best:null;
+}
 
-// ---------- enemy AI ----------
-function aiTurn(){
-  G.phase='wasp';
-  const order=wasps().sort((a,b)=>b.spd-a.spd);
-  for(const w of order){
-    if(G.over)break;
-    if(w.hp<=0)continue;
-    if(w.stun>0){w.stun--;log(w.name+' is stunned.');continue;}
-    if(w.poison>0){dealDamage(null,w,4,'poison');w.poison--;if(w.hp<=0)continue;}
-    // pick target: queen weighted, else weakest reachable bee
-    let targets=attackable(w);
-    if(!targets.length){
-      const range=moveRange(w);
-      let best=null,bestScore=1e9;
-      for(const k in range.cost){const[c,r]=k.split(',').map(Number);
-        const probe={c,r};
-        const near=Math.min(...bees().map(b=>hexDist(probe,b)));
-        const terr=G.terrain[k];
-        const score=near*10+range.cost[k]+(terr==='honey'?3:0);
-        if(score<bestScore){bestScore=score;best={c,r};}}
-      if(best){w.c=best.c;w.r=best.r;w.moved=true;}
-      targets=attackable(w);
+// ---------------------------------------------------------------- game state
+let S=null;
+function forecastFor(seed,turn){
+  const rng=mulberry32(seed*7919+13),types=['BLOOM','POLLEN','WIND'],seq=[];
+  for(let i=0;i<40;i++)seq.push(types[Math.floor(rng()*3)]);
+  return seq[turn-1]||'POLLEN';
+}
+function buildTerrain(mission){
+  const rng=mulberry32(mission.seed*104729+7),t=new Array(COLS*ROWS).fill('comb');
+  const put=(kind,n,cMin,cMax)=>{let placed=0,guard=0;
+    while(placed<n&&guard++<300){const c=cMin+Math.floor(rng()*(cMax-cMin+1)),r=Math.floor(rng()*ROWS);
+      if(t[r*COLS+c]==='comb'){t[r*COLS+c]=kind;placed++}}};
+  put('flower',7,1,9);put('honey',6,2,9);put('wall',6,3,8);
+  t[3*COLS+10]='gate';t[4*COLS+10]='hive';t[3*COLS+0]='hive';
+  return t;
+}
+let unitSeq=1;
+function makeBee(classIdx,col,row){
+  const c=BEE_CLASSES[classIdx];
+  return{id:unitSeq++,side:'bee',kind:classIdx,name:c[0],glyph:c[1],col:col,row:row,
+    hp:c[3],maxhp:c[3],atk:c[4],def:c[5],spd:c[6],mov:c[7],rng:c[8],hit:c[9],
+    moved:false,acted:false,poison:0,stun:0,mark:0,shield:0,boss:false,phase2:false,bonusMov:0,queen:false};
+}
+function makeWasp(typeIdx,col,row){
+  const w=WASP_TYPES[typeIdx];
+  return{id:unitSeq++,side:'wasp',kind:typeIdx,name:w[0],glyph:'!',col:col,row:row,
+    hp:w[1],maxhp:w[1],atk:w[2],def:w[3],spd:w[4],mov:w[5],rng:w[6],hit:w[7],
+    moved:false,acted:false,poison:0,stun:0,mark:0,shield:0,boss:false,phase2:false,bonusMov:0,queen:false};
+}
+function makeBoss(bossIdx,col,row){
+  const b=BOSSES[bossIdx];
+  return{id:unitSeq++,side:'wasp',kind:100+bossIdx,name:b[0],glyph:'Q',col:col,row:row,
+    hp:b[1],maxhp:b[1],atk:b[2],def:b[3],spd:b[4],mov:b[5],rng:b[6],hit:b[7],
+    moved:false,acted:false,poison:0,stun:0,mark:0,shield:0,boss:true,phase2:false,bonusMov:0,queen:false};
+}
+function loadMission(idx,seedOverride){
+  const m=MISSIONS[idx];unitSeq=1;
+  const terrain=buildTerrain(m);
+  const spots=[[1,1],[1,3],[1,5],[2,2],[2,4],[0,6]];
+  const units=m.squad.map((ci,i)=>makeBee(ci,spots[i][0],spots[i][1]));
+  for(const u of units)terrain[u.row*COLS+u.col]='comb';
+  if(m.objective==='defend'){const q=makeBee(10,0,3);q.name='QUEEN AURELIA';q.queen=true;q.hp=52;q.maxhp=52;q.mov=2;units.push(q)}
+  for(const[ti,c,r]of m.wasps){units.push(makeWasp(ti,c,r));if(terrain[r*COLS+c]==='wall')terrain[r*COLS+c]='comb'}
+  if(m.boss>=0){units.push(makeBoss(m.boss,m.bossAt[0],m.bossAt[1]));terrain[m.bossAt[1]*COLS+m.bossAt[0]]='comb'}
+  S={screen:'battle',mission:idx,seed:seedOverride||m.seed,turn:1,phase:'player',
+     terrain:terrain,units:units,selected:null,preview:null,armedSkill:-1,
+     swarm:35,log:['Mission started: '+m.name,m.blurb],floats:[],over:null,
+     rng:mulberry32((seedOverride||m.seed)*31+5),codexClass:0,hover:null};
+  selectUnit(units[0]);
+  log('Forecast: '+FORECAST_TYPES[forecastNow()].desc);
+}
+function forecastNow(){return forecastFor(S.seed,S.turn)}
+function forecastAt(offset){return forecastFor(S.seed,S.turn+offset)}
+function unitAt(col,row){return S.units.find(u=>u.hp>0&&u.col===col&&u.row===row)||null}
+function alive(side){return S.units.filter(u=>u.hp>0&&u.side===side)}
+function log(msg){S.log.push(msg);if(S.log.length>30)S.log.splice(0,S.log.length-30)}
+function addFloat(col,row,text,color){const p=hexCenter(col,row);S.floats.push({x:p.x,y:p.y-34,text:text,color:color})}
+function gainSwarm(n){const mult=forecastNow()==='POLLEN'?2:1;S.swarm=clamp(S.swarm+n*mult,0,100)}
+
+// movement: Dijkstra over hexes, honey costs 2, walls and bodies block
+function reachable(unit){
+  const budget=unit.mov+unit.bonusMov+(unit.side==='bee'&&forecastNow()==='WIND'?1:0);
+  const dist=new Map(),key=(c,r)=>c+','+r;
+  dist.set(key(unit.col,unit.row),0);
+  const frontier=[[unit.col,unit.row,0]];
+  while(frontier.length){
+    frontier.sort((a,b)=>a[2]-b[2]);const[c,r,d]=frontier.shift();
+    if(d>dist.get(key(c,r)))continue;
+    for(const[nc,nr]of hexNeighbors(c,r)){
+      const t=S.terrain[nr*COLS+nc];if(t==='wall')continue;
+      const occ=unitAt(nc,nr);if(occ&&occ.id!==unit.id)continue;
+      const nd=d+(t==='honey'?2:1);
+      if(nd<=budget&&nd<(dist.get(key(nc,nr))??99)){dist.set(key(nc,nr),nd);frontier.push([nc,nr,nd])}
     }
-    if(targets.length){
-      targets.sort((a,b)=>{
-        const sa=(a.idx===0?-30:0)+a.hp+(a.shield||0);
-        const sb=(b.idx===0?-30:0)+b.hp+(b.shield||0);return sa-sb;});
-      doAttack(w,targets[0],0,false);
-    }else log(w.name+' advances, wings buzzing.');
-    if(checkEnd())break;
   }
-  // new bee turn
-  G.turn++;G.fcIdx++;G.phase='bee';
-  bees().forEach(b=>{b.moved=false;b.acted=false;b.movBuff=0;b.hitBuff=0;
-    b.rngBuff=0;if(b.slow>0)b.slow--;if(b.poison>0){dealDamage(null,b,4,'poison');b.poison--;}});
-  wasps().forEach(w=>{w.moved=false;w.acted=false;if(w.mark>0)w.mark--;});
-  gainSwarm(8);
-  log('— Turn '+G.turn+' · forecast '+forecastNow().id+': '+forecastNow().text+' —');
-  const first=bees().find(b=>b.idx!==0)||bees()[0];
-  if(first){selectUnit(first);previewTarget(nearestWasp(first));}
-  checkEnd();
+  dist.delete(key(unit.col,unit.row));
+  return dist;
+}
+function attackableHexes(unit){
+  const out=[];
+  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){
+    const d=hexDistance([unit.col,unit.row],[c,r]);
+    if(d>=1&&d<=unit.rng&&(unit.rng<=1||hexLineClear([unit.col,unit.row],[c,r],S.terrain)))out.push([c,r]);
+  }
+  return out;
+}
+function hitChance(attacker,defender){
+  let h=attacker.hit;
+  if(attacker.side==='bee'){
+    const f=forecastNow();
+    if(f==='BLOOM'||f==='POLLEN')h+=10;
+    if(f==='WIND'&&attacker.rng>1)h-=15;
+  }
+  if(defender.mark>0)h+=15;
+  if(S.terrain[defender.row*COLS+defender.col]==='flower')h-=5;
+  return clamp(h,5,100);
+}
+function stingEquation(attacker,defender,bonus,pierce){
+  const raw=attacker.atk+(bonus||0);
+  const dmg=pierce?raw:Math.max(1,raw-defender.def);
+  return{hit:hitChance(attacker,defender),raw:raw,def:pierce?0:defender.def,dmg:dmg,lethal:dmg>=defender.hp+defender.shield};
+}
+function selectUnit(u){S.selected=u;S.preview=null;S.armedSkill=-1}
+function moveSelectedTo(col,row){
+  const u=S.selected;if(!u||u.moved||u.acted||S.over)return false;
+  const reach=reachable(u);if(!reach.has(col+','+row))return false;
+  u.col=col;u.row=row;u.moved=true;S.preview=null;
+  const t=S.terrain[row*COLS+col];
+  if(t==='flower'&&u.side==='bee'){const heal=forecastNow()==='BLOOM'?6:3;
+    u.hp=clamp(u.hp+heal,0,u.maxhp);gainSwarm(6);addFloat(col,row,'+'+heal+' HP','#8dff7a');
+    log(u.name+' rests on a flower: +'+heal+' HP, +Swarm')}
+  if(t==='honey')log(u.name+' wades through honey (slow)');
+  checkObjectives();
+  return true;
+}
+function applyDamage(target,dmg,sourceName){
+  let left=dmg;
+  if(target.shield>0){const absorbed=Math.min(target.shield,left);target.shield-=absorbed;left-=absorbed}
+  target.hp-=left;
+  addFloat(target.col,target.row,'-'+dmg,target.side==='bee'?'#ff6b5e':'#ffe14d');
+  if(target.hp<=0){target.hp=0;log(target.name+' is defeated!');
+    if(target.side==='wasp')gainSwarm(target.boss?40:10);}
+  else if(target.boss&&!target.phase2&&target.hp<=target.maxhp/2)triggerBossPhase2(target);
+  checkObjectives();
+  return left;
+}
+function triggerBossPhase2(boss){
+  boss.phase2=true;const kind=BOSSES[boss.kind-100][9];
+  log(boss.name+' enters PHASE 2!');
+  addFloat(boss.col,boss.row,'PHASE 2!','#ff4d6d');
+  if(kind==='summon'){
+    let summoned=0;
+    for(const[c,r]of hexNeighbors(boss.col,boss.row)){
+      if(summoned>=2)break;
+      if(!unitAt(c,r)&&S.terrain[r*COLS+c]!=='wall'){S.units.push(makeWasp(7,c,r));summoned++}
+    }
+    log(boss.name+' summons '+summoned+' Ash Drones');
+  }else if(kind==='volley'){
+    for(const bee of alive('bee'))if(hexDistance([boss.col,boss.row],[bee.col,bee.row])<=3){
+      log('Volley hits '+bee.name);applyDamage(bee,7,boss.name)}
+  }else if(kind==='healbuff'){
+    boss.hp=clamp(boss.hp+25,0,boss.maxhp);boss.atk+=3;
+    log(boss.name+' heals 25 and gains +3 ATK');
+  }
+}
+function strike(attacker,defender,bonus,pierce,label){
+  const eq=stingEquation(attacker,defender,bonus,pierce);
+  const roll=S.rng()*100;
+  attacker.acted=true;attacker.moved=true;
+  if(roll<eq.hit){
+    log((label||attacker.name)+' hits '+defender.name+': '+eq.hit+'% x '+eq.raw+' - '+eq.def+' = '+eq.dmg+' DMG');
+    if(attacker.side==='bee')gainSwarm(8);
+    applyDamage(defender,eq.dmg,attacker.name);
+  }else{
+    log((label||attacker.name)+' misses '+defender.name+' ('+eq.hit+'% to hit)');
+    addFloat(defender.col,defender.row,'MISS','#cfd8dc');
+  }
+  return eq;
+}
+function useSkill(unit,skillIdx,target){
+  const cls=BEE_CLASSES[unit.kind],skill=cls[10+skillIdx];
+  const[name,cost,kind,power]=skill;
+  if(S.swarm<cost){log('Not enough Swarm for '+name+' ('+cost+')');return false}
+  if(unit.acted)return false;
+  S.swarm-=cost;unit.acted=true;unit.moved=true;S.armedSkill=-1;S.preview=null;
+  log(unit.name+' uses '+name+' (-'+cost+' Swarm)');
+  if(kind==='dmg')strike(unit,target,power,false,name);
+  else if(kind==='pierce')strike(unit,target,power-unit.atk,true,name);
+  else if(kind==='aoe'){
+    applyDamage(target,power,name);
+    for(const[c,r]of hexNeighbors(target.col,target.row)){const n=unitAt(c,r);
+      if(n&&n.side==='wasp')applyDamage(n,Math.ceil(power/2),name)}
+  }
+  else if(kind==='heal'){const t=target||unit;t.hp=clamp(t.hp+power,0,t.maxhp);
+    addFloat(t.col,t.row,'+'+power+' HP','#8dff7a');log(t.name+' healed '+power)}
+  else if(kind==='poison'){target.poison=3;applyDamage(target,2,name);log(target.name+' poisoned (3 turns)')}
+  else if(kind==='stun'){target.stun=1;addFloat(target.col,target.row,'STUN','#c792ff');log(target.name+' stunned')}
+  else if(kind==='mark'){target.mark=2;addFloat(target.col,target.row,'MARKED','#ffd23e');log(target.name+' marked: +15 HIT taken')}
+  else if(kind==='shield'){unit.shield+=power;addFloat(unit.col,unit.row,'+'+power+' SHIELD','#7ed6ff')}
+  else if(kind==='dash'){unit.bonusMov+=power;unit.moved=false;unit.acted=false;
+    log(unit.name+' dashes: +'+power+' MOV, may still act')}
+  else if(kind==='swarm'){S.swarm=clamp(S.swarm+power,0,100);log('+'+power+' Swarm')}
+  checkObjectives();
+  return true;
+}
+function queensCall(){
+  if(S.swarm<100||S.over){log("QUEEN'S CALL needs a full Swarm meter");return false}
+  S.swarm=0;
+  for(const bee of alive('bee')){bee.moved=false;bee.acted=false;bee.bonusMov+=2;
+    bee.hp=clamp(bee.hp+4,0,bee.maxhp)}
+  log("QUEEN'S CALL! Every bee refreshed: +2 MOV, +4 HP");
+  addFloat(5,3,"QUEEN'S CALL!",'#ffd23e');
+  return true;
+}
+function checkObjectives(){
+  if(!S||S.over)return;
+  const m=MISSIONS[S.mission];
+  if(alive('bee').length===0){S.over={win:false,text:'The squad has fallen. The hive goes dark.'};return}
+  const queen=S.units.find(u=>u.queen);
+  if(queen&&queen.hp<=0){S.over={win:false,text:'Queen Aurelia has fallen.'};return}
+  if(m.objective==='rout'&&alive('wasp').length===0)
+    S.over={win:true,text:'Every wasp driven off. The comb is safe.'};
+  if(m.objective==='reach'&&alive('bee').some(u=>S.terrain[u.row*COLS+u.col]==='gate'))
+    S.over={win:true,text:'A bee reached the hive gate. Reinforcements pour out!'};
+  if(S.over)log((S.over.win?'VICTORY: ':'DEFEAT: ')+S.over.text);
 }
 function endTurn(){
-  if(G.over||G.phase!=='bee')return;
-  log('Bees hold. Wasps move…');
-  aiTurn();
+  if(S.over||S.phase!=='player')return;
+  S.phase='enemy';S.preview=null;S.armedSkill=-1;
+  log('— Wasps move —');
+  enemyPhase();
+  const m=MISSIONS[S.mission];
+  if(!S.over&&m.objective==='defend'&&S.turn>=m.turns){
+    S.over={win:true,text:'The Queen survived '+m.turns+' turns. The wasps retreat!'};
+    log('VICTORY: '+S.over.text);
+  }
+  S.turn++;S.phase='player';
+  for(const u of S.units){
+    if(u.hp<=0)continue;
+    if(u.poison>0){u.poison--;log(u.name+' takes 4 poison damage');applyDamage(u,4,'poison')}
+    if(u.mark>0)u.mark--;
+    u.moved=false;u.acted=false;u.bonusMov=0;
+  }
+  checkObjectives();
+  const first=alive('bee').find(u=>!u.acted);
+  if(first)selectUnit(first);
+  log('Turn '+S.turn+' — Forecast: '+FORECAST_TYPES[forecastNow()].desc);
 }
-
-// ---------- input ----------
-function clickHex(c,r){
-  if(G.screen!=='battle'||G.over)return;
-  const u=unitAt(c,r);
-  if(u&&u.side==='bee'){selectUnit(u);previewTarget(nearestWasp(u));G.msg='';return;}
-  if(u&&u.side==='wasp'){
-    if(G.sel&&!G.sel.acted&&attackable(G.sel).includes(u)){
-      if(G.target===u){doAttack(G.sel,u,0,false);return;}
-      previewTarget(u);G.msg='Sting preview set — click the wasp again to strike.';
-      return;}
-    previewTarget(u);G.msg=u.name+' out of sting range — move closer (blue hexes).';
-    return;}
-  if(G.sel&&!G.sel.acted&&!G.sel.moved&&G.moveCache&&
-     G.moveCache.cost[key(c,r)]!==undefined){doMove(G.sel,c,r);G.msg='';return;}
-  G.msg='Select a gold bee, then a blue hex to move.';
+function enemyPhase(){
+  const wasps=alive('wasp').sort((a,b)=>b.spd-a.spd);
+  for(const w of wasps){
+    if(w.hp<=0||S.over)continue;
+    if(w.stun>0){w.stun--;log(w.name+' is stunned and cannot move');continue}
+    const bees=alive('bee');if(!bees.length)break;
+    // focus the Queen, else the weakest reachable bee
+    let target=bees[0],bestScore=1e9;
+    for(const b of bees){
+      const score=hexDistance([w.col,w.row],[b.col,b.row])*10+b.hp-(b.queen?60:0);
+      if(score<bestScore){bestScore=score;target=b}
+    }
+    const inRange=()=>hexDistance([w.col,w.row],[target.col,target.row])<=w.rng&&
+      (w.rng<=1||hexLineClear([w.col,w.row],[target.col,target.row],S.terrain));
+    if(!inRange()){
+      const reach=reachable(w);let bestHex=null,bestD=hexDistance([w.col,w.row],[target.col,target.row]);
+      for(const k of reach.keys()){const[c,r]=k.split(',').map(Number);
+        const d=hexDistance([c,r],[target.col,target.row]);
+        if(d<bestD||(d===bestD&&bestHex&&reach.get(k)<reach.get(bestHex[0]+','+bestHex[1]))){bestD=d;bestHex=[c,r]}}
+      if(bestHex){w.col=bestHex[0];w.row=bestHex[1]}
+    }
+    if(inRange()&&target.hp>0)strike(w,target,0,false);
+    else{ // strike any bee in range instead
+      const adj=alive('bee').find(b=>hexDistance([w.col,w.row],[b.col,b.row])<=w.rng&&
+        (w.rng<=1||hexLineClear([w.col,w.row],[b.col,b.row],S.terrain)));
+      if(adj)strike(w,adj,0,false);
+    }
+  }
 }
-let buttons=[];
-function addButton(x,y,w,h,label,fn,style){buttons.push({x,y,w,h,label,fn,style:style||{}});}
-
-// ---------- drawing ----------
+// ---------------------------------------------------------------- drawing
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
-function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);
-  ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
-function txt(s,x,y,size,col,align,weight){
-  ctx.font=(weight||'700')+' '+size+'px "Segoe UI",system-ui,sans-serif';
-  ctx.fillStyle=col;ctx.textAlign=align||'left';ctx.textBaseline='middle';
-  ctx.fillText(s,x,y);}
-function hexPath(cx,cy,r){ctx.beginPath();
-  for(let i=0;i<6;i++){const a=Math.PI/3*i;
-    const x=cx+r*Math.cos(a),y=cy+r*Math.sin(a);
-    i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.closePath();}
-function drawBackdrop(){
+let buttons=[];
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function panel(x,y,w,h,fill,stroke){rr(x,y,w,h,10);ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke||'#8a5a1d';ctx.lineWidth=2;ctx.stroke()}
+function text(str,x,y,size,color,align,bold){ctx.font=(bold?'bold ':'')+size+'px Verdana, sans-serif';ctx.fillStyle=color;ctx.textAlign=align||'left';ctx.textBaseline='middle';ctx.fillText(str,x,y)}
+function textShadow(str,x,y,size,color,align,bold){ctx.font=(bold?'bold ':'')+size+'px Verdana, sans-serif';ctx.textAlign=align||'left';ctx.textBaseline='middle';ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillText(str,x+2,y+2);ctx.fillStyle=color;ctx.fillText(str,x,y)}
+function button(x,y,w,h,label,fill,txtColor,action,disabled){
+  rr(x,y,w,h,8);ctx.fillStyle=disabled?'#4a3820':fill;ctx.fill();
+  ctx.strokeStyle=disabled?'#6b543a':'#ffe9b0';ctx.lineWidth=2;ctx.stroke();
+  text(label,x+w/2,y+h/2+1,15,disabled?'#9a8465':txtColor,'center',true);
+  if(!disabled)buttons.push({x:x,y:y,w:w,h:h,action:action});
+}
+function hexPath(cx,cy,rx,ry){
+  ctx.beginPath();
+  for(let i=0;i<6;i++){const a=Math.PI/3*i;const px=cx+rx*Math.cos(a),py=cy+ry*Math.sin(a);
+    if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)}
+  ctx.closePath();
+}
+function drawBackground(){
   const g=ctx.createLinearGradient(0,0,0,720);
-  g.addColorStop(0,'#2b1a04');g.addColorStop(0.55,'#1e1203');g.addColorStop(1,'#120a02');
+  g.addColorStop(0,'#2e1a06');g.addColorStop(.55,'#40260a');g.addColorStop(1,'#241304');
   ctx.fillStyle=g;ctx.fillRect(0,0,1280,720);
-  // faint honeycomb field
-  ctx.strokeStyle='rgba(255,190,60,0.07)';ctx.lineWidth=2;
+  // faint honeycomb wallpaper
+  ctx.strokeStyle='rgba(255,180,60,.07)';ctx.lineWidth=2;
   for(let row=0;row<10;row++)for(let col=0;col<18;col++){
     const x=col*76+(row%2?38:0),y=row*66;
-    hexPath(x,y,40);ctx.stroke();}
-  const glow=ctx.createRadialGradient(420,360,60,420,360,560);
-  glow.addColorStop(0,'rgba(255,176,32,0.20)');glow.addColorStop(1,'rgba(255,176,32,0)');
-  ctx.fillStyle=glow;ctx.fillRect(0,0,1280,720);
-}
-function drawTerrainIcon(terr,x,y){
-  if(terr==='flower'){
-    for(let i=0;i<6;i++){const a=i*Math.PI/3;
-      ctx.fillStyle='#ff8fc7';ctx.beginPath();
-      ctx.ellipse(x+Math.cos(a)*11,y+Math.sin(a)*11,9,6,a,0,7);ctx.fill();}
-    ctx.fillStyle='#ffe45e';ctx.beginPath();ctx.arc(x,y,7,0,7);ctx.fill();
-  }else if(terr==='honey'){
-    const g=ctx.createRadialGradient(x-6,y-6,2,x,y,26);
-    g.addColorStop(0,'#ffd94d');g.addColorStop(1,'#c47b00');
-    ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(x,y+4,24,15,0,0,7);ctx.fill();
-    ctx.fillStyle='rgba(255,255,255,0.55)';ctx.beginPath();
-    ctx.ellipse(x-8,y-1,8,4,-0.5,0,7);ctx.fill();
-  }else if(terr==='wax'){
-    ctx.fillStyle='#e8dcc0';rr(x-24,y-20,48,40,6);ctx.fill();
-    ctx.fillStyle='#cbb98f';rr(x-24,y-20,48,12,6);ctx.fill();
-    ctx.strokeStyle='#9a7f4f';ctx.lineWidth=2;rr(x-24,y-20,48,40,6);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(x,y-20);ctx.lineTo(x,y+20);
-    ctx.moveTo(x-24,y);ctx.lineTo(x+24,y);ctx.stroke();
-  }else if(terr==='gate'){
-    ctx.fillStyle='#3a2205';rr(x-22,y-28,44,52,18);ctx.fill();
-    ctx.strokeStyle='#ffd94d';ctx.lineWidth=4;rr(x-22,y-28,44,52,18);ctx.stroke();
-    txt('⌂',x,y-4,30,'#ffd94d','center');
-    txt('HIVE GATE',x,y+32,10,'#ffd94d','center','800');
-  }else if(terr==='hive'){
-    for(let i=0;i<3;i++){ctx.fillStyle=['#e8a812','#f5bc1e','#ffd94d'][i];
-      ctx.beginPath();ctx.ellipse(x,y+14-i*13,24-i*4,10,0,0,7);ctx.fill();}
-    txt('HIVE',x,y+30,9,'#ffdf8a','center');
+    hexPath(x,y,44,38);ctx.stroke();
   }
-}
-function drawBee(u,x,y,s,dim){
-  ctx.save();ctx.translate(x,y);ctx.scale(s,s);
-  if(dim)ctx.globalAlpha=0.45;
-  // wings swept back, clear of the body
-  ctx.fillStyle='rgba(220,240,255,0.55)';
-  ctx.beginPath();ctx.ellipse(-16,-24,17,6.5,-0.85,0,7);ctx.fill();
-  ctx.beginPath();ctx.ellipse(2,-28,15,6,-0.25,0,7);ctx.fill();
-  ctx.strokeStyle='rgba(160,200,230,0.7)';ctx.lineWidth=1.2;
-  ctx.beginPath();ctx.ellipse(-16,-24,17,6.5,-0.85,0,7);ctx.stroke();
-  // legs
-  ctx.strokeStyle='#2a1a05';ctx.lineWidth=3;
-  [[-12,10,-20,20],[0,13,-4,24],[12,10,20,20]].forEach(([a,b,c,d])=>{
-    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();});
-  // body: big gold abdomen with black stripes
-  const g=ctx.createLinearGradient(-24,-16,24,18);
-  g.addColorStop(0,'hsl('+u.hue+',100%,68%)');
-  g.addColorStop(0.55,'hsl('+u.hue+',96%,52%)');
-  g.addColorStop(1,'hsl('+(u.hue-8)+',90%,38%)');
-  ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,0,27,20,0,0,7);ctx.fill();
-  ctx.save();ctx.beginPath();ctx.ellipse(0,0,27,20,0,0,7);ctx.clip();
-  ctx.fillStyle='#1c1206';
-  [-13,1,15].forEach(sx=>{ctx.fillRect(sx,-20,8,40);});
-  ctx.restore();
-  ctx.strokeStyle='rgba(40,22,2,0.8)';ctx.lineWidth=2;
-  ctx.beginPath();ctx.ellipse(0,0,27,20,0,0,7);ctx.stroke();
-  // stinger + head
-  ctx.fillStyle='#1c1206';ctx.beginPath();
-  ctx.moveTo(-26,-4);ctx.lineTo(-38,0);ctx.lineTo(-26,5);ctx.closePath();ctx.fill();
-  ctx.fillStyle='#2a1a05';ctx.beginPath();ctx.arc(24,-6,11,0,7);ctx.fill();
-  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(27,-9,3.4,0,7);ctx.fill();
-  ctx.fillStyle='#000';ctx.beginPath();ctx.arc(28,-9,1.8,0,7);ctx.fill();
-  // antennae
-  ctx.strokeStyle='#2a1a05';ctx.lineWidth=2.4;
-  ctx.beginPath();ctx.moveTo(26,-15);ctx.quadraticCurveTo(32,-26,38,-24);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(20,-16);ctx.quadraticCurveTo(22,-28,28,-29);ctx.stroke();
-  ctx.fillStyle='#ffd94d';
-  ctx.beginPath();ctx.arc(38,-24,3,0,7);ctx.fill();
-  ctx.beginPath();ctx.arc(28,-29,3,0,7);ctx.fill();
-  drawGlyph(u.glyph);
-  ctx.restore();
-}
-function drawGlyph(g){
-  ctx.save();ctx.translate(6,16);
-  ctx.fillStyle='#fff3c4';ctx.strokeStyle='#fff3c4';ctx.lineWidth=2.6;
-  const badge=()=>{ctx.fillStyle='rgba(30,18,2,0.85)';
-    ctx.beginPath();ctx.arc(0,0,10,0,7);ctx.fill();
-    ctx.strokeStyle='#ffd94d';ctx.lineWidth=1.6;ctx.stroke();
-    ctx.fillStyle='#ffe45e';ctx.strokeStyle='#ffe45e';ctx.lineWidth=2.2;};
-  badge();
-  if(g==='crown'){ctx.beginPath();ctx.moveTo(-6,4);ctx.lineTo(-6,-3);
-    ctx.lineTo(-3,1);ctx.lineTo(0,-5);ctx.lineTo(3,1);ctx.lineTo(6,-3);
-    ctx.lineTo(6,4);ctx.closePath();ctx.fill();}
-  else if(g==='spear'||g==='sword'||g==='dart'){
-    ctx.beginPath();ctx.moveTo(-5,6);ctx.lineTo(5,-6);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(5,-6);ctx.lineTo(1,-6);ctx.lineTo(5,-2);
-    ctx.closePath();ctx.fill();}
-  else if(g==='shield'||g==='tower'){ctx.beginPath();ctx.moveTo(0,-6);
-    ctx.lineTo(6,-4);ctx.lineTo(6,2);ctx.quadraticCurveTo(6,6,0,7);
-    ctx.quadraticCurveTo(-6,6,-6,2);ctx.lineTo(-6,-4);ctx.closePath();ctx.fill();}
-  else if(g==='bow'){ctx.beginPath();ctx.arc(-2,0,6,-1.2,1.2);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(2,-6);ctx.lineTo(2,6);ctx.stroke();}
-  else if(g==='bloom'||g==='star'){txt(g==='bloom'?'✿':'★',0,0,13,'#ffe45e','center');}
-  else if(g==='flask'||g==='drop'){ctx.beginPath();ctx.moveTo(0,-6);
-    ctx.quadraticCurveTo(6,2,4,5);ctx.quadraticCurveTo(0,8,-4,5);
-    ctx.quadraticCurveTo(-6,2,0,-6);ctx.fill();}
-  else if(g==='horn'){ctx.beginPath();ctx.moveTo(-6,-2);ctx.lineTo(4,-5);
-    ctx.lineTo(4,5);ctx.lineTo(-6,2);ctx.closePath();ctx.fill();}
-  else if(g==='eye'){ctx.beginPath();ctx.ellipse(0,0,7,4.4,0,0,7);ctx.stroke();
-    ctx.beginPath();ctx.arc(0,0,2.4,0,7);ctx.fill();}
-  else if(g==='wing'){ctx.beginPath();ctx.moveTo(-6,5);
-    ctx.quadraticCurveTo(-2,-7,7,-6);ctx.quadraticCurveTo(3,1,-6,5);ctx.fill();}
-  else if(g==='axe'){ctx.beginPath();ctx.moveTo(-3,7);ctx.lineTo(3,-5);ctx.stroke();
-    ctx.beginPath();ctx.arc(4,-3,5,-1.4,1.2);ctx.lineTo(2,-3);ctx.fill();}
-  else if(g==='fist'){ctx.beginPath();ctx.arc(0,0,5.4,0,7);ctx.fill();}
-  else if(g==='brick'){ctx.fillRect(-6,-4,12,8);}
-  else{txt('◆',0,0,12,'#ffe45e','center');}
-  ctx.restore();
-}
-function drawWasp(u,x,y,s){
-  const boss=u.boss>=0;
-  ctx.save();ctx.translate(x,y);ctx.scale(s*(boss?1.35:1),s*(boss?1.35:1));
-  // smoky wings
-  ctx.fillStyle='rgba(160,170,190,0.5)';
-  ctx.beginPath();ctx.ellipse(4,-20,21,7,0.7,0,7);ctx.fill();
-  ctx.beginPath();ctx.ellipse(-10,-22,18,6,-0.6,0,7);ctx.fill();
-  // spindly legs
-  ctx.strokeStyle='#12060a';ctx.lineWidth=3;
-  [[-12,10,-24,24],[0,13,-6,27],[12,10,22,24]].forEach(([a,b,c,d])=>{
-    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke();});
-  // long dark-red abdomen, pointed
-  const g=ctx.createLinearGradient(-30,-14,26,16);
-  g.addColorStop(0,boss?'#8f1020':'#6e0f1c');g.addColorStop(0.6,'#3d0710');
-  g.addColorStop(1,'#18030a');
-  ctx.fillStyle=g;ctx.beginPath();
-  ctx.moveTo(24,-8);ctx.quadraticCurveTo(6,-20,-16,-12);
-  ctx.quadraticCurveTo(-34,-4,-40,2);ctx.quadraticCurveTo(-30,10,-12,14);
-  ctx.quadraticCurveTo(10,18,24,6);ctx.closePath();ctx.fill();
-  ctx.save();ctx.clip();ctx.fillStyle='rgba(255,70,60,0.85)';
-  [-20,-6,8].forEach(sx=>ctx.fillRect(sx,-20,5,40));ctx.restore();
-  ctx.strokeStyle='rgba(255,90,80,0.5)';ctx.lineWidth=1.6;ctx.stroke();
-  // needle stinger
-  ctx.fillStyle='#e8e8f0';ctx.beginPath();
-  ctx.moveTo(-38,-2);ctx.lineTo(-56,2);ctx.lineTo(-38,6);ctx.closePath();ctx.fill();
-  // head with red eyes + mandibles
-  ctx.fillStyle='#1a050c';ctx.beginPath();ctx.arc(26,-7,11,0,7);ctx.fill();
-  ctx.fillStyle='#ff2a2a';ctx.beginPath();ctx.arc(29,-10,3.6,0,7);ctx.fill();
-  ctx.beginPath();ctx.arc(21,-12,2.6,0,7);ctx.fill();
-  ctx.strokeStyle='#e8e8f0';ctx.lineWidth=2.4;
-  ctx.beginPath();ctx.moveTo(34,-2);ctx.quadraticCurveTo(42,2,40,8);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(32,2);ctx.quadraticCurveTo(38,8,34,12);ctx.stroke();
-  // shape signatures
-  ctx.strokeStyle='#ffb3ab';ctx.fillStyle='#ffb3ab';ctx.lineWidth=3;
-  if(u.shape==='horns'||boss){ctx.beginPath();
-    ctx.moveTo(20,-16);ctx.quadraticCurveTo(14,-30,4,-32);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(30,-16);ctx.quadraticCurveTo(32,-30,42,-32);ctx.stroke();}
-  if(u.shape==='needle'){ctx.beginPath();ctx.moveTo(-40,2);ctx.lineTo(-66,2);ctx.stroke();}
-  if(u.shape==='claw'||u.shape==='sickle'||u.shape==='razor'){
-    ctx.beginPath();ctx.arc(16,18,10,0.2,2.2);ctx.stroke();
-    ctx.beginPath();ctx.arc(-14,20,9,0.6,2.6);ctx.stroke();}
-  if(u.shape==='jaw'){ctx.strokeRect(20,-2,16,10);}
-  if(boss){ // crown of thorns
-    ctx.fillStyle=u.phase2?'#ff2a2a':'#ffd94d';
-    for(let i=0;i<5;i++){const cx=14+i*6;
-      ctx.beginPath();ctx.moveTo(cx,-17);ctx.lineTo(cx+3,-30-(i%2)*5);
-      ctx.lineTo(cx+6,-17);ctx.closePath();ctx.fill();}
-    if(u.phase2){ctx.strokeStyle='rgba(255,60,40,0.9)';ctx.lineWidth=2;
-      ctx.beginPath();ctx.moveTo(-24,-10);ctx.lineTo(-8,2);ctx.lineTo(-18,12);ctx.stroke();}}
-  ctx.restore();
-}
-function hpBar(u,x,y,w){
-  const frac=clamp(u.hp/u.maxhp,0,1);
-  ctx.fillStyle='rgba(0,0,0,0.65)';rr(x-w/2,y,w,9,4);ctx.fill();
-  ctx.fillStyle=u.side==='bee'?(frac>0.35?'#7ee787':'#ffb02e')
-    :(frac>0.35?'#ff5a4d':'#ff2a2a');
-  if(frac>0){rr(x-w/2+1,y+1,(w-2)*frac,7,3);ctx.fill();}
-  if(u.shield>0){ctx.fillStyle='#7fd4ff';
-    rr(x-w/2+1,y+1,Math.min(w-2,u.shield*2),3,2);ctx.fill();}
-  txt(u.hp+'/'+u.maxhp,x,y+4.5,9,'#ffffff','center','800');
-}
-
-// ---------- battle screen ----------
-function panel(x,y,w,h,title){
-  ctx.fillStyle='rgba(24,14,3,0.92)';rr(x,y,w,h,12);ctx.fill();
-  ctx.strokeStyle='#8a5a12';ctx.lineWidth=2;rr(x,y,w,h,12);ctx.stroke();
-  if(title)txt(title,x+14,y+16,12,'#ffcf6e','left','800');
 }
 function drawTopBar(){
-  ctx.fillStyle='rgba(16,9,1,0.95)';ctx.fillRect(0,0,1280,58);
-  ctx.fillStyle='#ffb02e';ctx.fillRect(0,58,1280,3);
-  txt('⬢ HIVEWARD',18,22,27,'#ffd94d','left','900');
-  txt('hex tactics · bees vs wasps',20,45,12,'#e8c98a','left','600');
+  panel(8,6,1264,54,'rgba(46,26,6,.95)','#c98a2d');
+  textShadow('HIVEWARD',20,26,26,'#ffd23e','left',true);
+  text('hex tactics: bees vs wasps',20,48,11,'#e8c98a');
   const c=contentCounts();
-  txt(c.classes+' CLASSES · '+c.skills+' SKILLS · '+c.missions+' MISSIONS · '+
-      c.enemies+' WASPS · '+c.bosses+' BOSSES',300,20,15,'#fff3c4','left','800');
-  const m=MISSIONS[G.mission];
-  txt('M'+(G.mission+1)+' '+m.name+'  ·  TURN '+G.turn+'/'+m.turns+
-      '  ·  '+(G.phase==='bee'?'BEE PHASE':'WASP PHASE'),
-      300,44,13,'#ffcf6e','left','700');
-  // waggle forecast: next 3 turns
-  txt('WAGGLE FORECAST',806,15,11,'#ffcf6e','left','800');
-  for(let i=0;i<3;i++){const f=FORECASTS[G.forecast[(G.fcIdx+i)%12]];
-    const x=806+i*104;
-    ctx.fillStyle=i===0?'rgba(255,176,32,0.28)':'rgba(255,255,255,0.06)';
-    rr(x,24,96,28,8);ctx.fill();
-    ctx.strokeStyle=f.col;ctx.lineWidth=i===0?2.4:1.2;rr(x,24,96,28,8);ctx.stroke();
-    txt((i===0?'NOW ':'+'+i+' ')+f.icon+' '+f.id,x+48,38,11.5,f.col,'center','800');}
+  panel(300,12,330,42,'#1d1003','#8a5a1d');
+  text(c.classes+' CLASSES · '+c.skills+' SKILLS · '+c.missions+' MISSIONS',465,25,14,'#ffe9b0','center',true);
+  text(c.wasps+' WASP TYPES · '+c.bosses+' BOSSES',465,44,12,'#e8c98a','center',true);
+  const m=MISSIONS[S.mission];
+  text(m.name,648,25,15,'#ffffff','left',true);
+  text('TURN '+S.turn+(m.objective==='defend'?' / '+m.turns:'')+' · '+(S.phase==='player'?'YOUR MOVE':'WASPS'),648,44,12,'#ffd23e','left',true);
+  // forecast chips NOW +1 +2
+  const labels=['NOW','+1','+2'];
+  for(let i=0;i<3;i++){
+    const f=forecastAt(i),x=846+i*92;
+    panel(x,12,86,42,i===0?'#3d2708':'#1d1003',FORECAST_TYPES[f].color);
+    text(labels[i],x+43,22,10,'#cbb27f','center',true);
+    text(f,x+43,40,14,FORECAST_TYPES[f].color,'center',true);
+  }
   // swarm meter
-  txt('SWARM',1132,15,11,'#ffcf6e','left','800');
-  ctx.fillStyle='rgba(255,255,255,0.10)';rr(1132,24,132,16,8);ctx.fill();
-  const sg=ctx.createLinearGradient(1132,0,1264,0);
-  sg.addColorStop(0,'#ffb02e');sg.addColorStop(1,'#ffe45e');
-  ctx.fillStyle=sg;if(G.swarm>0){rr(1132,24,132*G.swarm/100,16,8);ctx.fill();}
-  txt(G.swarm+'/100',1198,32,12,'#1c1206','center','900');
-  txt(G.swarm>=100?"QUEEN'S CALL READY [Q]":'sting to charge',1198,48,10,
-      G.swarm>=100?'#ffe45e':'#c9a86a','center','700');
+  text('SWARM',1140,18,11,'#ffd23e','left',true);
+  rr(1140,28,122,16,8);ctx.fillStyle='#1d1003';ctx.fill();ctx.strokeStyle='#c98a2d';ctx.stroke();
+  if(S.swarm>0){rr(1142,30,118*S.swarm/100,12,6);ctx.fillStyle=S.swarm>=100?'#ffe14d':'#ff9d2e';ctx.fill()}
+  text(S.swarm+' / 100',1201,52,10,'#e8c98a','center',true);
+}
+function drawTurnOrder(){
+  panel(8,64,884,30,'rgba(29,16,3,.92)','#8a5a1d');
+  text('TURN ORDER',16,79,11,'#ffd23e','left',true);
+  const order=S.units.filter(u=>u.hp>0).sort((a,b)=>b.spd-a.spd).slice(0,13);
+  order.forEach((u,i)=>{
+    const x=118+i*59;
+    ctx.beginPath();ctx.arc(x+16,79,13,0,Math.PI*2);
+    ctx.fillStyle=u.side==='bee'?'#f7b731':'#5e1220';ctx.fill();
+    ctx.strokeStyle=S.selected&&u.id===S.selected.id?'#ffffff':(u.side==='bee'?'#ffe9b0':'#ff6b5e');
+    ctx.lineWidth=S.selected&&u.id===S.selected.id?3:2;ctx.stroke();
+    text(u.glyph,x+16,80,13,u.side==='bee'?'#3a2208':'#ffd9d4','center',true);
+    text('SPD '+u.spd,x+16,79+0,1,'rgba(0,0,0,0)','center');
+    text(String(u.spd),x+38,79,11,u.acted?'#8a7a5a':'#e8c98a','left',true);
+    if(u.acted){ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(x+6,89);ctx.lineTo(x+26,69);ctx.stroke()}
+  });
+}
+const TERRAIN_STYLE={
+  comb:['#8a5a1d','#a06a24'],flower:['#5d7a2e','#6f9138'],honey:['#c47b12','#e09a1f'],
+  wall:['#d9c49a','#c9b183'],gate:['#2e6b6b','#3a8585'],hive:['#b57e1e','#cf9429'],
+};
+function drawHexTile(col,row){
+  const p=hexCenter(col,row),t=S.terrain[row*COLS+col];
+  const style=TERRAIN_STYLE[t];
+  hexPath(p.x,p.y,HEX_RX-2,HEX_RY-2);
+  ctx.fillStyle=(col+row)%2?style[0]:style[1];ctx.fill();
+  ctx.strokeStyle='rgba(40,20,0,.65)';ctx.lineWidth=2;ctx.stroke();
+  // inner comb shading
+  hexPath(p.x,p.y,HEX_RX-13,HEX_RY-10);
+  ctx.strokeStyle='rgba(255,220,150,.16)';ctx.lineWidth=2;ctx.stroke();
+  text('ABCDEFGHJKL'[col]+(row+1),p.x-HEX_RX+13,p.y-HEX_RY+11,9,'rgba(255,240,200,.75)','left',true);
+  if(t==='flower'){
+    for(let i=0;i<5;i++){const a=i/5*Math.PI*2;
+      ctx.beginPath();ctx.ellipse(p.x+Math.cos(a)*9,p.y+6+Math.sin(a)*6,8,5,a,0,Math.PI*2);
+      ctx.fillStyle='#ff8fc0';ctx.fill()}
+    ctx.beginPath();ctx.arc(p.x,p.y+6,6,0,Math.PI*2);ctx.fillStyle='#ffe14d';ctx.fill();
+    text('FLOWER heal',p.x,p.y+26,9,'#dfffc9','center',true);
+  }else if(t==='honey'){
+    ctx.beginPath();ctx.ellipse(p.x,p.y+8,26,13,0,0,Math.PI*2);
+    ctx.fillStyle='rgba(255,190,40,.75)';ctx.fill();
+    ctx.beginPath();ctx.ellipse(p.x-8,p.y+4,10,4,-.4,0,Math.PI*2);
+    ctx.fillStyle='rgba(255,245,200,.85)';ctx.fill();
+    text('HONEY slow x2',p.x,p.y+27,9,'#fff3cf','center',true);
+  }else if(t==='wall'){
+    rr(p.x-30,p.y-16,60,36,6);ctx.fillStyle='#e6d3a8';ctx.fill();
+    ctx.strokeStyle='#a98d55';ctx.lineWidth=2;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(p.x-30,p.y-4);ctx.lineTo(p.x+30,p.y-4);
+    ctx.moveTo(p.x-30,p.y+8);ctx.lineTo(p.x+30,p.y+8);
+    ctx.moveTo(p.x-10,p.y-16);ctx.lineTo(p.x-10,p.y-4);
+    ctx.moveTo(p.x+12,p.y-4);ctx.lineTo(p.x+12,p.y+8);
+    ctx.moveTo(p.x-14,p.y+8);ctx.lineTo(p.x-14,p.y+20);ctx.stroke();
+    text('WAX WALL',p.x,p.y+28,9,'#5a4517','center',true);
+  }else if(t==='gate'){
+    ctx.beginPath();ctx.arc(p.x,p.y+14,20,Math.PI,0);ctx.lineTo(p.x+20,p.y+20);ctx.lineTo(p.x-20,p.y+20);ctx.closePath();
+    ctx.fillStyle='#bffcff';ctx.fill();ctx.strokeStyle='#ffffff';ctx.lineWidth=3;ctx.stroke();
+    text('HIVE GATE',p.x,p.y-24,10,'#d8feff','center',true);
+  }else if(t==='hive'){
+    for(const[dx,dy]of[[-14,2],[0,-8],[14,2],[0,10]]){hexPath(p.x+dx,p.y+dy,13,11);
+      ctx.fillStyle='#f7b731';ctx.fill();ctx.strokeStyle='#8a5a1d';ctx.lineWidth=2;ctx.stroke()}
+    text('HIVE',p.x,p.y+27,9,'#fff3cf','center',true);
+  }
+}
+function drawRangeOverlays(){
+  const u=S.selected;
+  if(!u||u.hp<=0||S.screen!=='battle'||S.over)return;
+  if(u.side==='bee'&&!u.moved&&!u.acted){
+    const reach=reachable(u);
+    for(const[k,cost]of reach){
+      const[c,r]=k.split(',').map(Number),p=hexCenter(c,r);
+      hexPath(p.x,p.y,HEX_RX-3,HEX_RY-3);
+      ctx.fillStyle='rgba(64,156,255,.30)';ctx.fill();
+      ctx.strokeStyle='rgba(160,210,255,.9)';ctx.lineWidth=2;ctx.stroke();
+      text(String(cost),p.x+HEX_RX-16,p.y+HEX_RY-12,12,'#eaf6ff','center',true);
+    }
+  }
+  if(u.side==='bee'&&!u.acted){
+    for(const[c,r]of attackableHexes(u)){
+      const target=unitAt(c,r);if(!target||target.side!=='wasp')continue;
+      const p=hexCenter(c,r);
+      hexPath(p.x,p.y,HEX_RX-3,HEX_RY-3);
+      ctx.fillStyle='rgba(255,60,50,.38)';ctx.fill();
+      ctx.strokeStyle='#ff5040';ctx.lineWidth=3;ctx.stroke();
+    }
+  }
+  const p=hexCenter(u.col,u.row);
+  hexPath(p.x,p.y,HEX_RX-1,HEX_RY-1);
+  ctx.strokeStyle='#ffffff';ctx.lineWidth=4;ctx.stroke();
+  if(S.preview&&S.preview.hp>0){
+    const tp=hexCenter(S.preview.col,S.preview.row);
+    ctx.strokeStyle='#ffe14d';ctx.lineWidth=4;
+    ctx.beginPath();ctx.arc(tp.x,tp.y,34,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(tp.x-44,tp.y);ctx.lineTo(tp.x-30,tp.y);ctx.moveTo(tp.x+30,tp.y);ctx.lineTo(tp.x+44,tp.y);
+    ctx.moveTo(tp.x,tp.y-44);ctx.lineTo(tp.x,tp.y-30);ctx.moveTo(tp.x,tp.y+30);ctx.lineTo(tp.x,tp.y+44);
+    ctx.stroke();
+    ctx.setLineDash([6,5]);ctx.strokeStyle='rgba(255,225,77,.8)';ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(tp.x,tp.y);ctx.stroke();ctx.setLineDash([]);
+  }
+}
+function drawBeeShape(x,y,scale,glyph,queen){
+  ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+  // wings
+  ctx.fillStyle='rgba(220,240,255,.8)';
+  ctx.beginPath();ctx.ellipse(-6,-16,17,8,-.6,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.ellipse(12,-17,15,7,.5,0,Math.PI*2);ctx.fill();
+  // stinger
+  ctx.beginPath();ctx.moveTo(-24,2);ctx.lineTo(-36,6);ctx.lineTo(-23,10);ctx.closePath();
+  ctx.fillStyle='#3a2208';ctx.fill();
+  // striped gold body
+  ctx.beginPath();ctx.ellipse(0,2,26,19,0,0,Math.PI*2);
+  ctx.fillStyle='#f7b731';ctx.fill();ctx.strokeStyle='#7a4d08';ctx.lineWidth=2.5;ctx.stroke();
+  ctx.save();ctx.beginPath();ctx.ellipse(0,2,26,19,0,0,Math.PI*2);ctx.clip();
+  ctx.fillStyle='#2b1a05';
+  ctx.fillRect(-18,-20,8,44);ctx.fillRect(-3,-20,8,44);ctx.fillRect(12,-20,7,44);
+  ctx.restore();
+  // head + eye + antennae
+  ctx.beginPath();ctx.arc(24,-2,12,0,Math.PI*2);ctx.fillStyle='#ffd23e';ctx.fill();
+  ctx.strokeStyle='#7a4d08';ctx.stroke();
+  ctx.beginPath();ctx.arc(28,-4,3.4,0,Math.PI*2);ctx.fillStyle='#1a0f04';ctx.fill();
+  ctx.strokeStyle='#3a2208';ctx.lineWidth=2.5;
+  ctx.beginPath();ctx.moveTo(28,-13);ctx.quadraticCurveTo(36,-24,42,-22);
+  ctx.moveTo(20,-13);ctx.quadraticCurveTo(22,-25,29,-27);ctx.stroke();
+  ctx.beginPath();ctx.arc(42,-22,3,0,Math.PI*2);ctx.arc(29,-27,3,0,Math.PI*2);
+  ctx.fillStyle='#3a2208';ctx.fill();
+  if(queen){ // crown
+    ctx.beginPath();ctx.moveTo(12,-24);ctx.lineTo(16,-36);ctx.lineTo(23,-27);ctx.lineTo(29,-38);
+    ctx.lineTo(34,-27);ctx.lineTo(40,-35);ctx.lineTo(41,-22);ctx.closePath();
+    ctx.fillStyle='#ffe14d';ctx.fill();ctx.strokeStyle='#a87408';ctx.lineWidth=2;ctx.stroke();
+  }
+  // class glyph badge
+  ctx.beginPath();ctx.arc(-14,16,10,0,Math.PI*2);
+  ctx.fillStyle='#fff3cf';ctx.fill();ctx.strokeStyle='#7a4d08';ctx.lineWidth=2;ctx.stroke();
+  text(glyph,-14,17,13,'#5a3405','center',true);
+  ctx.restore();
+}
+function drawWaspShape(x,y,scale,variant,boss){
+  ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+  const long=variant===4||variant===5?1.25:1;
+  // grey wings
+  ctx.fillStyle='rgba(190,200,215,.65)';
+  ctx.beginPath();ctx.ellipse(4,-18,19,7,.55,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.ellipse(-12,-16,15,6,-.5,0,Math.PI*2);ctx.fill();
+  // needle stinger (points left, toward the bees)
+  ctx.beginPath();ctx.moveTo(-26*long,4);ctx.lineTo(-46*long,8);ctx.lineTo(-25*long,11);ctx.closePath();
+  ctx.fillStyle='#e8e8f0';ctx.fill();ctx.strokeStyle='#555';ctx.lineWidth=1.5;ctx.stroke();
+  // elongated dark-red abdomen
+  ctx.beginPath();ctx.ellipse(-8,4,24*long,14,-.12,0,Math.PI*2);
+  ctx.fillStyle='#6e1423';ctx.fill();ctx.strokeStyle='#2b050c';ctx.lineWidth=2.5;ctx.stroke();
+  ctx.save();ctx.beginPath();ctx.ellipse(-8,4,24*long,14,-.12,0,Math.PI*2);ctx.clip();
+  ctx.fillStyle='#17030a';ctx.fillRect(-24,-14,7,36);ctx.fillRect(-9,-14,7,36);ctx.fillRect(5,-14,6,36);
+  ctx.restore();
+  // thorax + head
+  ctx.beginPath();ctx.ellipse(14,-2,13,11,0,0,Math.PI*2);
+  ctx.fillStyle='#8f1d30';ctx.fill();ctx.strokeStyle='#2b050c';ctx.stroke();
+  ctx.beginPath();ctx.arc(28,-5,10,0,Math.PI*2);ctx.fillStyle='#4a0a16';ctx.fill();ctx.stroke();
+  // red eyes
+  ctx.beginPath();ctx.arc(31,-8,3.6,0,Math.PI*2);ctx.arc(24,-9,2.8,0,Math.PI*2);
+  ctx.fillStyle='#ff2e2e';ctx.fill();
+  // mandibles / horns by variant
+  ctx.strokeStyle='#1c040a';ctx.lineWidth=3;
+  if(variant===2||variant===6){ // armoured spikes
+    ctx.beginPath();ctx.moveTo(-16,-8);ctx.lineTo(-20,-22);ctx.lineTo(-6,-11);
+    ctx.moveTo(2,-10);ctx.lineTo(2,-25);ctx.lineTo(12,-11);ctx.stroke();
+  }
+  if(variant===1||variant===3){ // spear / spitter snout
+    ctx.beginPath();ctx.moveTo(36,-2);ctx.lineTo(50,2);ctx.stroke();
+    ctx.beginPath();ctx.arc(50,2,3,0,Math.PI*2);ctx.fillStyle='#c8ff6b';ctx.fill();
+  }
+  ctx.beginPath();ctx.moveTo(34,2);ctx.quadraticCurveTo(44,6,42,12);
+  ctx.moveTo(30,4);ctx.quadraticCurveTo(36,12,31,15);ctx.stroke();
+  // antennae swept back
+  ctx.lineWidth=2.5;ctx.beginPath();
+  ctx.moveTo(30,-14);ctx.quadraticCurveTo(20,-27,8,-26);
+  ctx.moveTo(23,-14);ctx.quadraticCurveTo(16,-26,4,-23);ctx.stroke();
+  if(boss){ // jagged crown
+    ctx.beginPath();ctx.moveTo(16,-22);ctx.lineTo(20,-38);ctx.lineTo(27,-27);ctx.lineTo(33,-40);
+    ctx.lineTo(38,-26);ctx.lineTo(45,-34);ctx.lineTo(44,-19);ctx.closePath();
+    ctx.fillStyle='#2b050c';ctx.fill();ctx.strokeStyle='#ff4d6d';ctx.lineWidth=2;ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawUnit(u){
+  const p=hexCenter(u.col,u.row);
+  // shadow
+  ctx.beginPath();ctx.ellipse(p.x,p.y+24,u.boss?40:30,8,0,0,Math.PI*2);
+  ctx.fillStyle='rgba(0,0,0,.4)';ctx.fill();
+  if(u.side==='bee')drawBeeShape(p.x,p.y-2,u.queen?1.15:1,u.glyph,u.queen);
+  else drawWaspShape(p.x,p.y-2,u.boss?1.45:1,u.boss?BOSSES[u.kind-100][8]:WASP_TYPES[u.kind][8],u.boss);
+  if(u.acted&&u.side==='bee'){ctx.beginPath();ctx.arc(p.x,p.y,30,0,Math.PI*2);
+    ctx.fillStyle='rgba(20,10,0,.35)';ctx.fill()}
+  // name label
+  const short=u.boss?u.name.split(',')[0]:(u.queen?'QUEEN':(u.name.indexOf('Handmaiden')>=0?'HANDMAIDEN':u.name.split(' ')[0].toUpperCase()));
+  textShadow(short,p.x,p.y-(u.boss?52:40),u.boss?13:11,u.side==='bee'?'#ffe9b0':'#ffb3ab','center',true);
+  if(u.boss&&u.phase2){
+    rr(p.x-38,p.y-78,76,17,6);ctx.fillStyle='#c4002e';ctx.fill();
+    ctx.strokeStyle='#ffffff';ctx.lineWidth=1.5;ctx.stroke();
+    text('PHASE 2',p.x,p.y-69,11,'#ffffff','center',true);
+  }
+  // hp bar with numbers
+  const bw=u.boss?76:58,bx=p.x-bw/2,by=p.y+26;
+  rr(bx,by,bw,13,4);ctx.fillStyle='rgba(0,0,0,.72)';ctx.fill();
+  const frac=clamp(u.hp/u.maxhp,0,1);
+  if(frac>0){rr(bx+1.5,by+1.5,(bw-3)*frac,10,3);
+    ctx.fillStyle=u.side==='bee'?(frac>.35?'#7ee83e':'#ffb02e'):'#ff5040';ctx.fill()}
+  if(u.shield>0){rr(bx+1.5,by+1.5,Math.min(bw-3,(bw-3)*u.shield/u.maxhp),4,2);
+    ctx.fillStyle='#7ed6ff';ctx.fill()}
+  text(u.hp+'/'+u.maxhp,p.x,by+7,10,'#ffffff','center',true);
+  // status icons
+  const icons=[];
+  if(u.poison>0)icons.push(['PSN','#9be15d']);
+  if(u.stun>0)icons.push(['STN','#c792ff']);
+  if(u.mark>0)icons.push(['MRK','#ffd23e']);
+  if(u.shield>0)icons.push(['SHD','#7ed6ff']);
+  icons.forEach(([label,color],i)=>{
+    const ix=p.x+34,iy=p.y-24+i*16;
+    rr(ix,iy,32,14,4);ctx.fillStyle='rgba(0,0,0,.75)';ctx.fill();
+    ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.stroke();
+    text(label,ix+16,iy+7.5,9,color,'center',true);
+  });
 }
 function drawBoard(){
-  const sel=G.sel;
-  const atkSet=sel&&!sel.acted?new Set(attackable(sel).map(u=>u.id)):new Set();
-  const rangeSet=new Set();
-  if(sel&&!sel.acted){ // red attack-range ring hexes
-    for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++)
-      if(hexDist(sel,{c,r})>=1&&hexDist(sel,{c,r})<=sel.rng+sel.rngBuff&&
-         !losBlocked(sel,{c,r}))rangeSet.add(key(c,r));}
-  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){
-    const p=hexCenter(c,r),terr=G.terrain[key(c,r)];
-    const checker=(c+r)%2===0;
-    let fill=checker?'#4a2f08':'#3d2707';
-    if(terr==='flower')fill='#5c2a3d';
-    if(terr==='honey')fill='#6e4703';
-    if(terr==='wax')fill='#57492c';
-    if(terr==='gate')fill='#274d1e';
-    if(terr==='hive')fill='#6e4a05';
-    hexPath(p.x,p.y,R-2);ctx.fillStyle=fill;ctx.fill();
-    ctx.strokeStyle='rgba(255,190,60,0.35)';ctx.lineWidth=1.6;ctx.stroke();
-    if(G.moveCache&&G.moveCache.cost[key(c,r)]!==undefined){
-      hexPath(p.x,p.y,R-3);ctx.fillStyle='rgba(64,156,255,0.42)';ctx.fill();
-      ctx.strokeStyle='#7fd4ff';ctx.lineWidth=2.4;ctx.stroke();
-      txt(String(G.moveCache.cost[key(c,r)]),p.x+R-15,p.y-R+13,11,'#dff2ff','center','800');}
-    if(rangeSet.has(key(c,r))){
-      hexPath(p.x,p.y,R-6);ctx.fillStyle='rgba(255,60,50,0.20)';ctx.fill();
-      ctx.strokeStyle='rgba(255,90,80,0.85)';ctx.lineWidth=2;ctx.stroke();}
-    if(terr)drawTerrainIcon(terr,p.x,p.y);
-    txt(String.fromCharCode(65+c)+(r+1),p.x-R+13,p.y+R-12,9,
-        'rgba(255,230,170,0.55)','center','600');
-    if(G.hover&&G.hover.c===c&&G.hover.r===r){
-      hexPath(p.x,p.y,R-2);ctx.strokeStyle='#ffffff';ctx.lineWidth=2.6;ctx.stroke();}
+  panel(8,98,884,614,'rgba(29,16,3,.55)','#8a5a1d');
+  for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++)drawHexTile(c,r);
+  drawRangeOverlays();
+  const sorted=S.units.filter(u=>u.hp>0).sort((a,b)=>a.row-b.row||a.col-b.col);
+  for(const u of sorted)drawUnit(u);
+  for(const f of S.floats)textShadow(f.text,f.x,f.y,17,f.color,'center',true);
+  if(S.over){
+    ctx.fillStyle='rgba(10,5,0,.72)';ctx.fillRect(8,98,884,614);
+    panel(230,290,440,190,S.over.win?'#2e4d10':'#4d1010',S.over.win?'#b6ff5e':'#ff6b5e');
+    textShadow(S.over.win?'VICTORY!':'DEFEAT',450,345,44,S.over.win?'#d8ffb0':'#ffc9c2','center',true);
+    text(S.over.text,450,392,15,'#ffffff','center');
+    if(S.over.win&&S.mission<8)button(300,420,140,40,'NEXT MISSION','#3f7a14','#ffffff',()=>loadMission(S.mission+1));
+    button(460,420,140,40,'RETRY','#8a5a1d','#ffffff',()=>loadMission(S.mission));
   }
-  // units sorted by row for overlap sanity
-  const sorted=[...G.units].filter(u=>u.hp>0).sort((a,b)=>a.r-b.r);
-  for(const u of sorted){
-    const p=hexCenter(u.c,u.r);
-    // ground shadow + side ring
-    ctx.fillStyle='rgba(0,0,0,0.4)';ctx.beginPath();
-    ctx.ellipse(p.x,p.y+24,30,8,0,0,7);ctx.fill();
-    hexPath(p.x,p.y,R-4);
-    ctx.strokeStyle=u.side==='bee'?'rgba(255,217,77,0.9)':'rgba(255,70,60,0.9)';
-    ctx.lineWidth=u===sel?4:2;ctx.stroke();
-    if(u===sel){hexPath(p.x,p.y,R+1);ctx.strokeStyle='#ffffff';
-      ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.stroke();ctx.setLineDash([]);}
-    if(atkSet.has(u.id)){txt('◎',p.x+30,p.y-30,24,'#ff5a4d','center','900');}
-    if(u===G.target){hexPath(p.x,p.y,R-1);ctx.strokeStyle='#ff2a2a';
-      ctx.lineWidth=3.4;ctx.stroke();}
-    if(u.side==='bee')drawBee(u,p.x,p.y-2,1.02,u.acted&&G.phase==='bee');
-    else drawWasp(u,p.x,p.y-2,1.02);
-    hpBar(u,p.x,p.y+30,58);
-    const label=u.boss>=0?'★ BOSS ★':u.name.split(' ')[0].toUpperCase();
-    txt(label,p.x,p.y-(u.boss>=0?54:38),u.boss>=0?12:10,
-        u.side==='bee'?'#ffe9a8':'#ffb3ab','center','800');
-    if(u.poison>0)txt('☠',p.x-30,p.y-28,15,'#9be15d','center');
-    if(u.stun>0)txt('✦',p.x-30,p.y-28,15,'#7fd4ff','center');
-    if(u.mark>0)txt('◎',p.x-30,p.y-12,14,'#ff8fc7','center');
-  }
-  // turn order bar (SPD)
-  const order=[...G.units].filter(u=>u.hp>0).sort((a,b)=>b.spd-a.spd);
-  panel(14,652,772,56,'TURN ORDER');
-  order.slice(0,13).forEach((u,i)=>{
-    const x=152+i*48,y=680;
-    ctx.fillStyle=u.side==='bee'?'rgba(255,176,32,0.25)':'rgba(255,60,50,0.22)';
-    ctx.beginPath();ctx.arc(x,y,21,0,7);ctx.fill();
-    ctx.strokeStyle=u===sel?'#ffffff':(u.side==='bee'?'#ffd94d':'#ff5a4d');
-    ctx.lineWidth=u===sel?3:1.8;ctx.stroke();
-    if(u.side==='bee')drawBee(u,x,y,0.42,u.acted);
-    else drawWasp(u,x,y,0.42);
-    txt(String(u.spd),x+17,y+15,11,'#ffffff','center','900');});
+}
+function objectiveText(){
+  const m=MISSIONS[S.mission];
+  if(m.objective==='rout')return 'OBJECTIVE: rout all wasps ('+alive('wasp').length+' left)';
+  if(m.objective==='defend')return 'OBJECTIVE: Queen survives to turn '+m.turns+' (now '+S.turn+')';
+  return 'OBJECTIVE: move any bee onto the HIVE GATE';
+}
+function statBar(x,y,label,value,max,color){
+  text(label,x,y,11,'#cbb27f','left',true);
+  rr(x+42,y-6,92,12,5);ctx.fillStyle='#1d1003';ctx.fill();ctx.strokeStyle='#8a5a1d';ctx.stroke();
+  rr(x+43.5,y-4.5,89*clamp(value/max,0,1),9,4);ctx.fillStyle=color;ctx.fill();
+  text(String(value),x+140,y,12,'#ffffff','left',true);
 }
 function drawSidePanel(){
-  const x=800,w=466;
-  panel(x,68,w,640);
-  const m=MISSIONS[G.mission];
-  txt('OBJECTIVE',x+16,86,12,'#ffcf6e','left','800');
-  const objText=m.obj==='rout'?'ROUT — defeat every wasp ('+wasps().length+' left)':
-    m.obj==='defend'?'DEFEND — Queen alive through turn '+m.turns+' (now '+G.turn+')':
-    'REACH — move any bee onto the HIVE GATE (K4)';
-  txt(objText,x+16,106,15,'#fff3c4','left','800');
-  txt(m.brief,x+16,126,13,'#e8c98a','left','600');
-  const bossUnit=wasps().find(w=>w.boss>=0);
-  if(bossUnit&&bossUnit.phase2){
-    ctx.fillStyle='#8f1020';rr(x+w-196,112,184,28,8);ctx.fill();
-    ctx.strokeStyle='#ff5a4d';ctx.lineWidth=2;rr(x+w-196,112,184,28,8);ctx.stroke();
-    txt('★ BOSS PHASE 2 ★',x+w-104,126,14,'#ffffff','center','900');}
-  // forecast effect line
+  const x=900,w=372;
+  panel(x,64,w,648,'rgba(38,21,5,.97)','#c98a2d');
+  const m=MISSIONS[S.mission];
+  text(objectiveText(),x+14,84,13,'#ffe14d','left',true);
+  text(m.blurb,x+14,104,11.5,'#e8c98a');
   const f=forecastNow();
-  txt('Forecast '+f.icon+' '+f.id+': '+f.text,x+16,148,13,f.col,'left','700');
-  // selected unit card
-  const u=G.sel;
-  ctx.fillStyle='rgba(255,176,32,0.10)';rr(x+12,162,w-24,118,10);ctx.fill();
-  ctx.strokeStyle='#8a5a12';rr(x+12,162,w-24,118,10);ctx.stroke();
-  if(u){
-    drawBee(u,x+48,216,1.1,false);
-    txt(u.name,x+108,182,19,'#ffd94d','left','900');
-    txt(u.role.toUpperCase()+' · '+(u.acted?'ACTED':u.moved?'MOVED — sting or skill':'READY'),
-        x+108,204,12,'#e8c98a','left','700');
-    txt('HP '+u.hp+'/'+u.maxhp+(u.shield?'  ⛨'+u.shield:'')+
-        '   ATK '+u.atk+'   DEF '+u.def,x+108,228,15,'#ffffff','left','800');
-    txt('MOV '+(u.mov+u.movBuff)+'   RNG '+(u.rng+u.rngBuff)+'   SPD '+u.spd+
-        '   hex '+String.fromCharCode(65+u.c)+(u.r+1),x+108,250,15,'#ffffff','left','800');
-    // stat bars, clear of the text block
-    [['ATK',u.atk,16,'#ffb02e'],['DEF',u.def,8,'#7fd4ff'],['SPD',u.spd,13,'#8dff9a']]
-    .forEach(([lab,v,mx,col],i)=>{const bx=x+336,by=216+i*22;
-      txt(lab,bx,by,11,'#c9a86a','left','800');
-      ctx.fillStyle='rgba(255,255,255,0.12)';rr(bx+36,by-6,74,12,6);ctx.fill();
-      ctx.fillStyle=col;rr(bx+36,by-6,74*clamp(v/mx,0,1),12,6);ctx.fill();});
+  rr(x+12,114,w-24,24,7);ctx.fillStyle='#1d1003';ctx.fill();
+  ctx.strokeStyle=FORECAST_TYPES[f].color;ctx.lineWidth=2;ctx.stroke();
+  text('WAGGLE FORECAST  '+FORECAST_TYPES[f].desc,x+w/2,126,11.5,FORECAST_TYPES[f].color,'center',true);
+  const u=S.selected;
+  if(u&&u.hp>0){
+    panel(x+12,146,w-24,168,'#2e1a06','#8a5a1d');
+    if(u.side==='bee')drawBeeShape(x+62,196,u.queen?1.05:.95,u.glyph,u.queen);
+    else drawWaspShape(x+62,196,u.boss?1.15:.95,u.boss?BOSSES[u.kind-100][8]:WASP_TYPES[u.kind][8],u.boss);
+    text(u.name,x+118,168,u.name.length>22?15:17,'#ffffff','left',true);
+    const role=u.side==='bee'?BEE_CLASSES[u.kind][2]+(u.queen?' · protect her!':''):
+      (u.boss?BOSSES[u.kind-100][10]:WASP_TYPES[u.kind][9]);
+    text(role,x+118,189,11.5,u.side==='bee'?'#ffd23e':'#ffb3ab');
+    text('HP '+u.hp+'/'+u.maxhp+(u.shield?'  +'+u.shield+' shield':''),x+118,209,13,'#ffffff','left',true);
+    rr(x+118,220,220,13,5);ctx.fillStyle='#1d1003';ctx.fill();ctx.strokeStyle='#8a5a1d';ctx.stroke();
+    rr(x+119.5,221.5,217*clamp(u.hp/u.maxhp,0,1),10,4);
+    ctx.fillStyle=u.side==='bee'?'#7ee83e':'#ff5040';ctx.fill();
+    statBar(x+22,252,'ATK',u.atk,18,'#ff9d2e');
+    statBar(x+202,252,'DEF',u.def,8,'#7ed6ff');
+    statBar(x+22,274,'SPD',u.spd,14,'#c792ff');
+    statBar(x+202,274,'MOV',u.mov+u.bonusMov,8,'#8dff7a');
+    statBar(x+22,296,'RNG',u.rng,3,'#ffd23e');
+    statBar(x+202,296,'HIT',u.hit,100,'#ff7eb6');
   }
   // sting equation strip
-  const t=G.target;
-  ctx.fillStyle='rgba(120,10,10,0.35)';rr(x+12,288,w-24,74,10);ctx.fill();
-  ctx.strokeStyle='#ff5a4d';ctx.lineWidth=2;rr(x+12,288,w-24,74,10);ctx.stroke();
-  if(u&&t){
-    const eq=stingMath(u,t,0);
-    const inRange=attackable(u).includes(t);
-    txt('STING EQUATION · '+u.name.split(' ')[0]+' → '+t.name,
-        x+26,306,13,'#ffb3ab','left','800');
-    if(eq.lethal)txt('★ LETHAL',x+w-26,306,16,'#ffe45e','right','900');
-    txt(eq.hit+'% × '+eq.raw+' − '+eq.armor+' = '+eq.dmg+' DMG',
-        x+26,330,24,eq.lethal?'#ffe45e':'#ffffff','left','900');
-    txt('target HP '+t.hp+(t.shield?'+⛨'+t.shield:'')+
-        (inRange?' · IN RANGE — click wasp again to strike':' · out of sting range'),
-        x+26,352,12.5,'#ffd9d4','left','600');
-  }else{txt('STING EQUATION',x+26,306,12,'#ffb3ab','left','800');
-    txt('Select a bee and a wasp to preview the sting.',x+26,332,14,'#ffd9d4','left','600');}
-  // skills
-  txt('SKILLS · swarm '+G.swarm,x+16,380,12,'#ffcf6e','left','800');
-  if(u)for(let s=0;s<2;s++){const sk=SKILLS[u.idx*2+s];
-    const bx=x+12+s*((w-24)/2+2),bw=(w-28)/2,by=392;
-    const afford=G.swarm>=sk[1]&&!u.acted;
-    ctx.fillStyle=afford?'rgba(255,176,32,0.22)':'rgba(255,255,255,0.05)';
-    rr(bx,by,bw,58,10);ctx.fill();
-    ctx.strokeStyle=afford?'#ffd94d':'#6b551f';ctx.lineWidth=2;rr(bx,by,bw,58,10);ctx.stroke();
-    txt(sk[0],bx+12,by+17,15,afford?'#ffe45e':'#a98d55','left','800');
-    txt('◆'+sk[1],bx+bw-12,by+17,14,'#ffd94d','right','900');
-    txt(sk[4],bx+12,by+39,12,'#e8dcc0','left','600');
-    addButton(bx,by,bw,58,sk[0],()=>useSkill(u,s));}
+  panel(x+12,322,w-24,58,'#170c02','#ffe14d');
+  text('STING EQUATION',x+22,336,11,'#ffd23e','left',true);
+  if(u&&u.side==='bee'&&S.preview&&S.preview.hp>0){
+    const eq=stingEquation(u,S.preview,0,false);
+    textShadow(eq.hit+'% x '+eq.raw+' - '+eq.def+' = '+eq.dmg+' DMG',x+22,360,21,'#ffffff','left',true);
+    if(eq.lethal){
+      rr(x+w-108,342,88,32,7);ctx.fillStyle='#c4002e';ctx.fill();
+      ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.stroke();
+      text('LETHAL!',x+w-64,359,16,'#ffffff','center',true);
+    }else text('click wasp again to strike',x+w-16,336,11,'#cbb27f','right');
+  }else if(u&&u.side==='bee'&&!u.acted){
+    text('click a red-ringed wasp to preview the sting',x+22,360,13,'#e8c98a');
+  }else if(u&&u.side==='bee'){
+    text(u.name.split(' ')[0]+' has acted. Tab = next bee.',x+22,360,13,'#e8c98a');
+  }else{
+    text('select a bee to plan its sting',x+22,360,13,'#e8c98a');
+  }
+  // skill buttons
+  if(u&&u.side==='bee'){
+    const cls=BEE_CLASSES[u.kind];
+    for(let i=0;i<2;i++){
+      const skill=cls[10+i],bx=x+12+i*((w-24)/2+4),bw=(w-24)/2-4;
+      const armed=S.armedSkill===i;
+      const can=S.swarm>=skill[1]&&!u.acted&&!S.over;
+      rr(bx,388,bw,52,8);ctx.fillStyle=armed?'#7a4d08':(can?'#3d2708':'#241708');ctx.fill();
+      ctx.strokeStyle=armed?'#ffffff':'#c98a2d';ctx.lineWidth=armed?3:2;ctx.stroke();
+      text(skill[0],bx+bw/2,403,13.5,can?'#ffffff':'#9a8465','center',true);
+      text(skill[4],bx+bw/2,420,10.5,'#e8c98a','center');
+      text('cost '+skill[1]+' Swarm',bx+bw/2,433,10.5,S.swarm>=skill[1]?'#ffd23e':'#ff6b5e','center',true);
+      if(can)buttons.push({x:bx,y:388,w:bw,h:52,action:()=>armSkill(i)});
+    }
+    if(S.armedSkill>=0)text('skill armed: click a target hex / unit',x+w/2,452,12,'#ffe14d','center',true);
+  }
   // combat log
-  txt('COMBAT LOG',x+16,470,12,'#ffcf6e','left','800');
-  const shown=G.log.slice(-6);
-  shown.forEach((line,i)=>{
-    txt(line.length>62?line.slice(0,62)+'…':line,x+16,490+i*19,12.5,
-        i===shown.length-1?'#ffffff':'#c9b183','left','600');});
-  // roster + buttons
-  txt('SQUAD '+bees().length+'/6 · WASPS '+wasps().length+
-      ' · '+(G.msg||'Click bee → blue hex move → red wasp sting.'),
-      x+16,612,12.5,'#e8c98a','left','600');
-  const bw2=(w-36)/3;
-  [['END TURN [E]',()=>endTurn(),'#ffb02e','#1c1206'],
-   ["QUEEN'S CALL [Q]",()=>queensCall(),G.swarm>=100?'#ffe45e':'#57492c',
-     G.swarm>=100?'#1c1206':'#c9b183'],
-   ['MISSIONS [M]',()=>{G.screen='missions';},'#3d2707','#ffcf6e']]
-  .forEach(([label,fn,bg,fg],i)=>{
-    const bx=x+12+i*(bw2+6),by=630;
-    ctx.fillStyle=bg;rr(bx,by,bw2,46,10);ctx.fill();
-    ctx.strokeStyle='#8a5a12';ctx.lineWidth=2;rr(bx,by,bw2,46,10);ctx.stroke();
-    txt(label,bx+bw2/2,by+23,14,fg,'center','900');
-    addButton(bx,by,bw2,46,label,fn);});
-}
-
-// ---------- mission select ----------
-function drawMissions(){
-  txt('⬢ HIVEWARD',40,44,34,'#ffd94d','left','900');
-  txt('Choose a mission — the waggle road ahead',42,76,16,'#e8c98a','left','600');
-  const c=contentCounts();
-  txt(c.classes+' CLASSES · '+c.skills+' SKILLS · '+c.missions+' MISSIONS · '+
-      c.enemies+' WASP TYPES · '+c.bosses+' BOSSES',1240,44,16,'#fff3c4','right','800');
-  txt('Forecast every mission: BLOOM ✿ heal · POLLEN ❋ accuracy · WIND ≋ speed',
-      1240,76,14,'#ffcf6e','right','700');
-  MISSIONS.forEach((m,i)=>{
-    const col=i%3,row=Math.floor(i/3);
-    const x=40+col*408,y=104+row*142,w=392,h=128;
-    const boss=m.boss>=0;
-    ctx.fillStyle=boss?'rgba(90,8,16,0.85)':'rgba(36,22,4,0.92)';
-    rr(x,y,w,h,14);ctx.fill();
-    ctx.strokeStyle=boss?'#ff5a4d':'#8a5a12';ctx.lineWidth=boss?3:2;
-    rr(x,y,w,h,14);ctx.stroke();
-    txt('MISSION '+(i+1),x+18,y+22,13,boss?'#ffb3ab':'#ffcf6e','left','800');
-    txt(m.name,x+18,y+47,21,'#ffffff','left','900');
-    txt((m.obj==='rout'?'ROUT':m.obj==='defend'?'DEFEND QUEEN':'REACH GATE')+
-        ' · '+m.turns+' turns · '+(m.foes.length+(boss?1:0))+' wasps'+
-        (boss?' · BOSS':''),x+18,y+70,13,'#e8c98a','left','700');
-    txt(m.brief,x+18,y+92,13,'#fff3c4','left','600');
-    // mini hex road under the brief
-    for(let k=0;k<5;k++){hexPath(x+30+k*28,y+114,12);
-      ctx.fillStyle=k===4?(boss?'#ff2a2a':'#ffd94d'):'rgba(255,190,60,0.35)';
-      ctx.fill();ctx.strokeStyle='#8a5a12';ctx.lineWidth=1.4;ctx.stroke();}
-    addButton(x,y,w,h,m.name,()=>startMission(i));
+  panel(x+12,462,w-24,118,'#170c02','#8a5a1d');
+  text('COMBAT LOG',x+22,476,11,'#ffd23e','left',true);
+  const lines=S.log.slice(-6);
+  lines.forEach((line,i)=>{
+    const shown=line.length>56?line.slice(0,56):line;
+    text(shown,x+22,496+i*15,11.5,i===lines.length-1?'#ffffff':'#cbb27f');
   });
-  // squad roster strip
-  panel(40,540,1200,150,'YOUR SQUAD · click a mission card to play · [U] class codex');
-  SQUAD.forEach((ci,i)=>{const d=CLASSES[ci],x=58+i*198;
-    const fake={hue:d[8],glyph:d[9]};
-    drawBee(fake,x+30,608,0.92,false);
-    txt(d[0],x+66,584,13.5,'#ffd94d','left','800');
-    txt(d[1],x+66,604,12,'#e8c98a','left','600');
-    txt('HP'+d[2]+' ATK'+d[3]+' MOV'+d[5]+' RNG'+d[6],x+66,624,11,'#ffffff','left','700');
-    txt(SKILLS[ci*2][0],x+66,644,11,'#ffcf6e','left','600');});
-  txt('18 classes in the codex — every bee carries 2 of the 36 skills.',
-      640,672,13,'#c9a86a','center','600');
+  text('BEES '+alive('bee').length+'   WASPS '+alive('wasp').length+
+       '   SWARM '+S.swarm+'/100',x+w/2,596,14,'#ffe9b0','center',true);
+  button(x+12,608,168,46,"QUEEN'S CALL [Q]",S.swarm>=100?'#b57e1e':'#5a4517','#ffffff',
+    ()=>{queensCall()},S.swarm<100||!!S.over);
+  button(x+w-180,608,168,46,'END TURN [E]','#3f7a14','#ffffff',()=>{endTurn()},!!S.over);
+  button(x+12,660,168,40,'MISSIONS [M]','#2e4d6b','#ffffff',()=>{S.screen='missions'});
+  button(x+w-180,660,168,40,'CODEX [U]','#5b2e6b','#ffffff',()=>{S.screen='codex'});
 }
-
-// ---------- class codex / unit screen ----------
-let codexSel=7;
-function drawCodex(){
-  txt('⬢ BEE CODEX',40,42,32,'#ffd94d','left','900');
-  txt('18 classes · 36 skills · pick a bee, read its sting',42,72,15,'#e8c98a','left','600');
-  txt('[M] missions · [Esc] back to battle',1240,42,14,'#ffcf6e','right','700');
-  CLASSES.forEach((d,i)=>{
-    const col=i%3,row=Math.floor(i/3);
-    const x=40+col*238,y=92+row*72,w=226,h=64;
-    ctx.fillStyle=i===codexSel?'rgba(255,176,32,0.30)':'rgba(36,22,4,0.92)';
-    rr(x,y,w,h,12);ctx.fill();
-    ctx.strokeStyle=i===codexSel?'#ffe45e':'#8a5a12';
-    ctx.lineWidth=i===codexSel?3:1.8;rr(x,y,w,h,12);ctx.stroke();
-    drawBee({hue:d[8],glyph:d[9]},x+38,y+34,0.8,false);
-    txt(d[0],x+74,y+18,14,'#ffffff','left','800');
-    txt(d[1]+' · SPD '+d[7],x+74,y+37,11.5,'#e8c98a','left','600');
-    txt('HP'+d[2]+' A'+d[3]+' D'+d[4]+' M'+d[5]+' R'+d[6],
-        x+74,y+54,11.5,'#ffcf6e','left','700');
-    addButton(x,y,w,h,d[0],()=>{codexSel=i;});
+function armSkill(i){
+  const u=S.selected;if(!u||u.side!=='bee')return;
+  const skill=BEE_CLASSES[u.kind][10+i],kind=skill[2];
+  if(kind==='shield'||kind==='dash'||kind==='swarm'){useSkill(u,i,u);return}
+  S.armedSkill=S.armedSkill===i?-1:i;S.preview=null;
+  log('Armed '+skill[0]+': click a target');
+}
+function drawMissionsScreen(){
+  panel(8,64,884,648,'rgba(38,21,5,.97)','#c98a2d');
+  textShadow('CHOOSE A MISSION',36,100,30,'#ffd23e','left',true);
+  text('Rout the wasps, defend the Queen, or reach the hive gate. Read the Waggle Forecast first.',36,128,13,'#e8c98a');
+  MISSIONS.forEach((m,i)=>{
+    const cx=28+(i%3)*288,cy=150+Math.floor(i/3)*168,cw=272,ch=152;
+    const isBoss=m.boss>=0;
+    panel(cx,cy,cw,ch,isBoss?'#3d0d18':'#2e1a06',isBoss?'#ff4d6d':'#c98a2d');
+    text(m.name,cx+14,cy+24,16,'#ffffff','left',true);
+    const obj=m.objective==='rout'?'ROUT all wasps':m.objective==='defend'?'DEFEND Queen '+m.turns+' turns':'REACH the hive gate';
+    rr(cx+14,cy+40,190,22,6);ctx.fillStyle=isBoss?'#c4002e':'#3f7a14';ctx.fill();
+    text(obj,cx+24,cy+52,12,'#ffffff','left',true);
+    if(isBoss)text('BOSS',cx+cw-16,cy+52,14,'#ff8fa5','right',true);
+    text(m.blurb,cx+14,cy+82,11.5,'#e8c98a');
+    text('Squad: '+m.squad.map(ci=>BEE_CLASSES[ci][1]).join(' ')+'   Wasps: '+(m.wasps.length+(isBoss?1:0)),
+      cx+14,cy+104,12,'#ffd23e','left',true);
+    if(isBoss){drawWaspShape(cx+cw-52,cy+112,.8,BOSSES[m.boss][8],true);
+      text(BOSSES[m.boss][0].split(',')[0],cx+14,cy+128,12,'#ffb3ab','left',true)}
+    else drawBeeShape(cx+cw-52,cy+112,.8,BEE_CLASSES[m.squad[0]][1],false);
+    buttons.push({x:cx,y:cy,w:cw,h:ch,action:()=>loadMission(i)});
+  });
+  text('Click a mission to play. Keys: E end turn · Q queen call · Tab next bee · M missions · U codex · Esc battle',
+    450,692,12,'#cbb27f','center');
+  // right roster panel
+  const x=900,w=372;
+  panel(x,64,w,648,'rgba(38,21,5,.97)','#c98a2d');
+  text('YOUR SQUAD',x+16,92,18,'#ffd23e','left',true);
+  const squad=MISSIONS[S.mission].squad;
+  squad.forEach((ci,i)=>{
+    const y=126+i*62,cls=BEE_CLASSES[ci];
+    panel(x+12,y,w-24,54,'#2e1a06','#8a5a1d');
+    drawBeeShape(x+52,y+27,.72,cls[1],false);
+    text(cls[0],x+96,y+18,14,'#ffffff','left',true);
+    text(cls[2]+' · HP '+cls[3]+' ATK '+cls[4]+' SPD '+cls[6]+' MOV '+cls[7]+' RNG '+cls[8],
+      x+96,y+38,11,'#e8c98a');
+  });
+  const f=forecastNow();
+  panel(x+12,506,w-24,86,'#170c02',FORECAST_TYPES[f].color);
+  text('WAGGLE FORECAST',x+24,528,13,'#ffd23e','left',true);
+  text('NOW '+forecastAt(0)+'   +1 '+forecastAt(1)+'   +2 '+forecastAt(2),x+24,552,15,'#ffffff','left',true);
+  text(FORECAST_TYPES[f].desc,x+24,576,11.5,FORECAST_TYPES[f].color);
+  button(x+12,608,w-24,46,'BACK TO BATTLE [Esc]','#3f7a14','#ffffff',()=>{S.screen='battle'});
+  button(x+12,660,w-24,40,'CODEX: 18 CLASSES [U]','#5b2e6b','#ffffff',()=>{S.screen='codex'});
+}
+function drawCodexScreen(){
+  panel(8,64,1264,648,'rgba(38,21,5,.97)','#c98a2d');
+  textShadow('BEE CODEX — 18 CLASSES · 36 SKILLS',28,94,26,'#ffd23e','left',true);
+  text('Click a class. Every class carries 2 Swarm skills; the sting equation decides the rest.',28,120,12.5,'#e8c98a');
+  BEE_CLASSES.forEach((cls,i)=>{
+    const cx=28+(i%3)*196,cy=140+Math.floor(i/3)*76,cw=184,ch=66;
+    const sel=S.codexClass===i;
+    panel(cx,cy,cw,ch,sel?'#5a3a08':'#2e1a06',sel?'#ffffff':'#8a5a1d');
+    drawBeeShape(cx+36,cy+34,.62,cls[1],false);
+    text(cls[0],cx+72,cy+22,12,'#ffffff','left',true);
+    text(cls[2],cx+72,cy+40,10.5,'#ffd23e');
+    text('HP'+cls[3]+' ATK'+cls[4]+' SPD'+cls[6],cx+72,cy+55,10,'#e8c98a');
+    buttons.push({x:cx,y:cy,w:cw,h:ch,action:()=>{S.codexClass=i}});
   });
   // detail panel
-  const d=CLASSES[codexSel],x=772,w=468;
-  panel(x,96,w,430,'SELECTED CLASS');
-  drawBee({hue:d[8],glyph:d[9]},x+86,196,1.7,false);
-  txt(d[0],x+168,152,25,'#ffd94d','left','900');
-  txt(d[1].toUpperCase()+' OF THE HIVEWARD',x+168,180,13,'#e8c98a','left','700');
-  [['HP',d[2],34,'#7ee787'],['ATK',d[3],16,'#ffb02e'],['DEF',d[4],8,'#7fd4ff'],
-   ['MOV',d[5],7,'#ff8fc7'],['RNG',d[6],4,'#c792ff'],['SPD',d[7],13,'#ffe45e']]
-  .forEach(([lab,v,mx,col],i)=>{const by=222+i*30;
-    txt(lab,x+168,by,13,'#c9a86a','left','800');
-    ctx.fillStyle='rgba(255,255,255,0.12)';rr(x+212,by-8,190,16,8);ctx.fill();
-    ctx.fillStyle=col;rr(x+212,by-8,190*clamp(v/mx,0,1),16,8);ctx.fill();
-    txt(String(v),x+416,by,15,'#ffffff','left','900');});
-  txt('SKILLS (swarm cost ◆)',x+24,424,13,'#ffcf6e','left','800');
-  for(let s=0;s<2;s++){const sk=SKILLS[codexSel*2+s],by=438+s*44;
-    ctx.fillStyle='rgba(255,176,32,0.14)';rr(x+18,by,w-36,38,9);ctx.fill();
-    ctx.strokeStyle='#8a5a12';rr(x+18,by,w-36,38,9);ctx.stroke();
-    txt(sk[0]+'  ◆'+sk[1],x+32,by+19,15,'#ffe45e','left','800');
-    txt(sk[4],x+w-32,by+19,12.5,'#fff3c4','right','600');}
-  // wasp bestiary strip: 12 types
-  panel(40,540,1200,150,'WASP BESTIARY · 12 types · 3 bosses: VESKAR · MOTHER OF NEEDLES · QUEEN VESPA ULTIMA');
-  ENEMIES.forEach((e,i)=>{const x=76+i*99;
-    drawWasp({shape:e[8],boss:-1,phase2:false},x,606,0.78);
-    txt(e[0].replace(' Wasp','').replace(' Hornet',''),x,646,11,'#ffb3ab','center','700');
-    txt('HP'+e[2]+' ATK'+e[3],x,664,10.5,'#c9a86a','center','600');});
-}
-
-// ---------- overlays / loop ----------
-function drawBanner(){
-  if(G.bannerT>0&&G.banner){
-    ctx.fillStyle='rgba(10,5,0,0.55)';ctx.fillRect(0,300,1280,104);
-    txt(G.banner,640,344,44,G.over==='defeat'?'#ff5a4d':'#ffe45e','center','900');
-    if(G.over)txt(G.over==='victory'
-      ?'Click MISSIONS or press M for the next waggle.'
-      :'Press M to retry from the mission road.',640,384,16,'#fff3c4','center','700');
-    if(G.bannerT<900)G.bannerT--;
+  const cls=BEE_CLASSES[S.codexClass],x=636,w=300;
+  panel(x,140,w,456,'#170c02','#ffe14d');
+  drawBeeShape(x+66,206,1.25,cls[1],false);
+  text(cls[0],x+130,182,19,'#ffffff','left',true);
+  text(cls[2]+' · glyph '+cls[1],x+130,206,13,'#ffd23e');
+  text('HP '+cls[3]+'  ATK '+cls[4]+'  DEF '+cls[5],x+130,230,13,'#ffffff','left',true);
+  statBar(x+22,272,'HP',cls[3],44,'#7ee83e');
+  statBar(x+22,298,'ATK',cls[4],18,'#ff9d2e');
+  statBar(x+22,324,'DEF',cls[5],8,'#7ed6ff');
+  statBar(x+22,350,'SPD',cls[6],14,'#c792ff');
+  statBar(x+22,376,'MOV',cls[7],8,'#8dff7a');
+  statBar(x+22,402,'RNG',cls[8],3,'#ffd23e');
+  statBar(x+22,428,'HIT',cls[9],100,'#ff7eb6');
+  for(let i=0;i<2;i++){
+    const skill=cls[10+i],y=452+i*68;
+    panel(x+14,y,w-28,60,'#2e1a06','#c98a2d');
+    text(skill[0],x+26,y+20,15,'#ffffff','left',true);
+    text(skill[1]+' Swarm',x+w-26,y+20,12,'#ffd23e','right',true);
+    text(skill[4],x+26,y+42,12,'#e8c98a');
   }
-  G.floaters=G.floaters.filter(f=>f.t<70);
-  for(const f of G.floaters){f.t++;f.y-=0.7;
-    txt(f.text,f.x,f.y,19,f.col,'center','900');}
+  // wasp bestiary right column
+  const bx=952,bw=308;
+  panel(bx,140,bw,456,'#2b0a12','#ff4d6d');
+  text('WASP BESTIARY — 12 TYPES',bx+16,164,15,'#ffb3ab','left',true);
+  WASP_TYPES.forEach((wasp,i)=>{
+    const y=188+i*34;
+    drawWaspShape(bx+38,y,.55,wasp[8],false);
+    text(wasp[0],bx+76,y-6,12,'#ffffff','left',true);
+    text(('HP'+wasp[1]+' ATK'+wasp[2]+' SPD'+wasp[4]+' RNG'+wasp[6]+' · '+wasp[9]).slice(0,44),bx+76,y+10,9.5,'#e8a49a');
+  });
+  text('3 BOSSES: VEXALIA · MORDATH · SERAPHINE — each gains PHASE 2 at half HP.',
+    640,626,13,'#ffb3ab','center',true);
+  button(28,640,240,46,'MISSIONS [M]','#2e4d6b','#ffffff',()=>{S.screen='missions'});
+  button(284,640,240,46,'BACK TO BATTLE [Esc]','#3f7a14','#ffffff',()=>{S.screen='battle'});
+  text('Swarm skills cost meter: earn it by stinging, standing on flowers, and felling wasps.',
+    1012,662,12,'#cbb27f','center');
 }
-function render(){
+function draw(){
   buttons=[];
-  ctx.save();
-  if(G.shake>0){ctx.translate((rng()-0.5)*G.shake,(rng()-0.5)*G.shake);G.shake*=0.85;
-    if(G.shake<0.4)G.shake=0;}
-  drawBackdrop();
-  if(G.screen==='missions')drawMissions();
-  else if(G.screen==='codex')drawCodex();
-  else{drawTopBar();drawBoard();drawSidePanel();drawBanner();}
-  ctx.restore();
-  requestAnimationFrame(render);
+  drawBackground();
+  drawTopBar();
+  if(S.screen==='battle'){drawTurnOrder();drawBoard();drawSidePanel()}
+  else if(S.screen==='missions')drawMissionsScreen();
+  else drawCodexScreen();
 }
-function canvasPos(ev){const r=cv.getBoundingClientRect();
-  return{x:(ev.clientX-r.left)*1280/r.width,y:(ev.clientY-r.top)*720/r.height};}
+// ---------------------------------------------------------------- input
+function handleBattleClick(col,row){
+  if(S.over)return;
+  const clicked=unitAt(col,row),u=S.selected;
+  if(S.armedSkill>=0&&u&&u.side==='bee'){
+    const skill=BEE_CLASSES[u.kind][10+S.armedSkill],kind=skill[2];
+    if(kind==='heal'&&clicked&&clicked.side==='bee'){useSkill(u,S.armedSkill,clicked);return}
+    if(clicked&&clicked.side==='wasp'&&hexDistance([u.col,u.row],[col,row])<=Math.max(u.rng,2)){useSkill(u,S.armedSkill,clicked);return}
+    S.armedSkill=-1;log('Skill cancelled');return;
+  }
+  if(clicked&&clicked.side==='bee'){selectUnit(clicked);return}
+  if(u&&u.side==='bee'&&clicked&&clicked.side==='wasp'&&!u.acted){
+    const inRange=hexDistance([u.col,u.row],[col,row])<=u.rng&&
+      (u.rng<=1||hexLineClear([u.col,u.row],[col,row],S.terrain));
+    if(inRange){
+      if(S.preview&&S.preview.id===clicked.id){strike(u,clicked,0,false);S.preview=null;
+        const next=alive('bee').find(b=>!b.acted);if(next)selectUnit(next)}
+      else{S.preview=clicked;const eq=stingEquation(u,clicked,0,false);
+        log('Preview: '+eq.hit+'% x '+eq.raw+' - '+eq.def+' = '+eq.dmg+' DMG'+(eq.lethal?' LETHAL':''))}
+      return;
+    }
+  }
+  if(u&&u.side==='bee'&&!clicked){moveSelectedTo(col,row);return}
+  if(clicked)selectUnit(clicked);
+}
 cv.addEventListener('click',ev=>{
-  const p=canvasPos(ev);
-  for(const b of buttons)if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h){
-    b.fn();return;}
-  if(G.screen==='battle'){const h=hexAt(p.x,p.y);if(h)clickHex(h.c,h.r);}
+  const rect=cv.getBoundingClientRect();
+  const x=(ev.clientX-rect.left)*1280/rect.width,y=(ev.clientY-rect.top)*720/rect.height;
+  for(const b of buttons)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){b.action();draw();return}
+  if(S.screen==='battle'){
+    const h=hexAtPixel(x,y);
+    if(h&&x<892)handleBattleClick(h[0],h[1]);
+  }
+  draw();
 });
-cv.addEventListener('mousemove',ev=>{
-  const p=canvasPos(ev);G.hover=G.screen==='battle'?hexAt(p.x,p.y):null;});
 document.addEventListener('keydown',ev=>{
   const k=ev.key.toLowerCase();
-  if(k==='m')G.screen='missions';
-  else if(k==='u')G.screen='codex';
-  else if(k==='escape')G.screen='battle';
-  else if(k==='e')endTurn();
-  else if(k==='q')queensCall();
+  if(k==='e'&&S.screen==='battle')endTurn();
+  else if(k==='q'&&S.screen==='battle')queensCall();
+  else if(k==='m')S.screen='missions';
+  else if(k==='u')S.screen='codex';
+  else if(k==='escape')S.screen='battle';
   else if(k==='tab'){ev.preventDefault();
-    const ready=bees().filter(b=>!b.acted);
-    if(ready.length){const i=ready.indexOf(G.sel);
-      selectUnit(ready[(i+1)%ready.length]);
-      previewTarget(nearestWasp(G.sel));}}
-  else if(G.screen==='missions'&&k>='1'&&k<='9')startMission(Number(k)-1);
+    const bees=alive('bee').filter(b=>!b.acted);
+    if(bees.length){const idx=S.selected?bees.findIndex(b=>b.id===S.selected.id):-1;
+      selectUnit(bees[(idx+1)%bees.length])}}
+  draw();
 });
 
-// ---------- screenshot staging (real states, deterministic) ----------
-function stage(shot){
-  if(shot==='missions'){startMission(0);G.screen='missions';return;}
-  if(shot==='unit'){startMission(0);G.screen='codex';codexSel=7;return;}
-  if(shot==='boss'){
-    startMission(8);
-    G.turn=6;G.swarm=100;G.forecast=[0,1,2,0,1,2,0,1,2,0,1,2];G.fcIdx=1;
-    // mid-battle: bees advanced, boss wounded into phase 2
-    const spots=[[5,2],[7,3],[6,4],[4,5],[4,1],[6,5]];
-    bees().forEach((b,i)=>{b.c=spots[i][0];b.r=spots[i][1];
-      b.hp=Math.max(6,b.maxhp-[4,7,3,5,2,6][i]);});
-    const boss=wasps().find(w=>w.boss>=0);
-    boss.c=8;boss.r=3; // clear of the gate hex, lancer in sting range
-    const stray=wasps().find(w=>w.boss<0&&w.c===7&&w.r===3);
-    if(stray){stray.c=9;stray.r=5;}
-    boss.hp=Math.floor(boss.maxhp*0.42);enterPhase2(boss);
-    boss.hp=Math.floor(boss.maxhp*0.42);
-    wasps().forEach((w,i)=>{if(w.boss<0)w.hp=Math.max(5,w.hp-4);});
-    G.banner='';G.bannerT=0; // phase 2 reads from crown, log and equation
-    G.log=['Turn 6 · forecast POLLEN: +15 HIT, swarm x2',
-      'Stinger Knight stings Vespa: 94% × 18 − 6 = 12',
-      'Vespa Ultima drinks deep and mends 10.',
-      "Swarm full — QUEEN'S CALL ready [Q].",
-      'Objective: rout every wasp. Queen must live.'];
-    const knight=bees()[1];selectUnit(knight);previewTarget(boss);
-    return;
+// ---------------------------------------------------------------- shot setups
+function place(unit,col,row){unit.col=col;unit.row=row;if(S.terrain[row*COLS+col]==='wall')S.terrain[row*COLS+col]='comb'}
+function setupShot(name){
+  if(name==='cover'){
+    loadMission(0,11);S.turn=4;S.swarm=68;
+    const bees=alive('bee'),wasps=alive('wasp');
+    place(bees[0],6,3);place(bees[1],4,1);place(bees[2],3,5);place(bees[3],6,5);
+    place(bees[4],2,3);place(bees[5],4,6);
+    place(wasps[0],7,3);wasps[0].hp=9;wasps[0].mark=2;
+    place(wasps[1],8,2);place(wasps[2],7,5);wasps[2].poison=2;
+    place(wasps[3],9,4);place(wasps[4],9,1);
+    bees[0].hp=27;bees[3].shield=8;bees[4].hp=31;
+    S.terrain[2*COLS+5]='flower';S.terrain[4*COLS+6]='honey';S.terrain[4*COLS+8]='wall';
+    S.log=['Turn 4 — Forecast: '+FORECAST_TYPES[forecastNow()].desc,
+      'Stinger Knight rests on a flower: +3 HP, +Swarm',
+      'Honey Archer marks Ash Drone: +15 HIT taken',
+      'Preview: 100% x 13 - 1 = 12 DMG LETHAL',
+      'Click the wasp again to strike!'];
+    selectUnit(bees[0]);S.preview=wasps[0];
+  }else if(name==='missions'){
+    loadMission(2,37);S.screen='missions';S.swarm=54;
+  }else if(name==='unit'){
+    loadMission(0,11);S.screen='codex';S.codexClass=0;S.swarm=72;
+  }else if(name==='boss'){
+    loadMission(8,97);S.turn=7;S.swarm=100;
+    const bees=alive('bee'),boss=S.units.find(u=>u.boss),wasps=alive('wasp').filter(u=>!u.boss);
+    place(bees[0],7,3);place(bees[1],5,1);place(bees[2],7,5);place(bees[3],4,6);
+    place(bees[4],3,3);place(bees[5],5,5);
+    place(boss,8,3);boss.hp=49;boss.phase2=true;boss.atk+=3;
+    place(wasps[0],7,1);place(wasps[1],8,6);wasps[1].poison=2;
+    place(wasps[2],9,5);place(wasps[3],9,1);wasps[3].stun=1;
+    bees[0].hp=22;bees[2].hp=14;bees[5].shield=10;
+    S.terrain[4*COLS+6]='flower';S.terrain[2*COLS+7]='honey';
+    S.log=['SERAPHINE enters PHASE 2!',
+      'Seraphine heals 25 and gains +3 ATK',
+      'Swarm meter full: QUEEN\'S CALL ready [Q]',
+      'Objective: rout every wasp, boss included'];
+    selectUnit(bees[0]);S.preview=boss;
   }
-  // cover: mission 1 mid-action, lancer in sting range of a wasp
-  startMission(0);
-  G.turn=3;G.swarm=68;G.forecast=[1,0,2,1,0,2,1,0,2,1,0,2];G.fcIdx=0;
-  const spots=[[2,3],[6,3],[4,3],[3,5],[3,1],[5,1]];
-  bees().forEach((b,i)=>{b.c=spots[i][0];b.r=spots[i][1];});
-  const lancer=bees()[1];
-  const wasp=wasps()[0];wasp.c=7;wasp.r=3;wasp.hp=9;
-  wasps()[1].hp=11;wasps()[2].c=8;wasps()[2].r=4;
-  bees()[2].shield=8;bees()[0].shield=6;
-  G.log=['Turn 3 · forecast POLLEN: +15 HIT, swarm x2',
-    'Dartwing drinks from a bloom (+4).',
-    'Sunwing Ace stings Paper Wasp: 88% × 13 − 2 = 11',
-    'Bulwark Bee raises Wax Wall Stance ⛨+12.',
-    'Lancer Bee lines up the killing sting…'];
-  selectUnit(lancer);previewTarget(wasp);
 }
-const shot=params.get('shot');
-if(shot)stage(shot);else startMission(0);
-render();
 
-// probe surface for automated verification (same code paths as clicks)
-window.__HIVEWARD__={counts:contentCounts,state:()=>G,
-  clickHex,selectUnit,endTurn,useSkill,queensCall,startMission,stingMath,
-  attackable,moveRange,bees,wasps,stage,
-  snapshot:()=>JSON.stringify({turn:G.turn,over:G.over,swarm:G.swarm,
-    units:G.units.map(u=>[u.name,u.c,u.r,u.hp])})};
+// ---------------------------------------------------------------- probe API
+function snapshot(){
+  return JSON.stringify({mission:S.mission,turn:S.turn,swarm:S.swarm,screen:S.screen,
+    over:S.over?S.over.win:null,
+    units:S.units.map(u=>[u.side,u.kind,u.col,u.row,u.hp,u.acted?1:0,u.phase2?1:0])});
+}
+window.__HIVEWARD__={
+  counts:contentCounts,
+  snapshot:snapshot,
+  state:()=>({screen:S.screen,mission:S.mission,turn:S.turn,swarm:S.swarm,over:S.over,
+    bees:alive('bee').length,wasps:alive('wasp').length,log:S.log.slice(-4)}),
+  loadMission:(i)=>{loadMission(i);draw()},
+  setupShot:(name)=>{setupShot(name);draw()},
+  hexCenter:hexCenter,
+  selectBee:(i)=>{const b=alive('bee')[i];if(b)selectUnit(b);draw();return b?b.name:null},
+  reachable:()=>{const u=S.selected;return u?[...reachable(u).keys()]:[]},
+  moveSelected:(c,r)=>{const ok=moveSelectedTo(c,r);draw();return ok},
+  previewWasp:(i)=>{const w=alive('wasp')[i];if(w)S.preview=w;draw();
+    return w&&S.selected?stingEquation(S.selected,w,0,false):null},
+  strikePreview:()=>{if(S.selected&&S.preview){strike(S.selected,S.preview,0,false);S.preview=null}draw()},
+  endTurn:()=>{endTurn();draw()},
+  queensCall:()=>{const ok=queensCall();draw();return ok},
+  debugSetHp:(side,i,hp)=>{const u=alive(side)[i];if(u){u.hp=hp;
+    if(u.boss&&hp>0&&hp<=u.maxhp/2&&!u.phase2)triggerBossPhase2(u);checkObjectives()}draw()},
+  bossInfo:()=>{const b=S.units.find(u=>u.boss);return b?{name:b.name,hp:b.hp,phase2:b.phase2}:null},
+};
+
+// ---------------------------------------------------------------- init
+const params=new URLSearchParams(location.search);
+const seedParam=parseInt(params.get('seed')||'0',10);
+loadMission(0,seedParam>0?seedParam:undefined);
+const shot=params.get('shot');
+if(shot)setupShot(shot);
+draw();
 </script>
 </body>
 </html>
